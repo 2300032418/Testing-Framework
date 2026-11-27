@@ -1,0 +1,250 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": true,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "System Hardware Utilization (Test Environment Telemetry)",
+      "type": "row"
+    },
+    {
+      "id": 1,
+      "title": "1. CPU Usage (System vs Backend Process)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 },
+      "targets": [
+        {
+          "expr": "system_cpu_usage_percent",
+          "legendFormat": "Host System CPU (%)",
+          "refId": "A"
+        },
+        {
+          "expr": "process_cpu_usage_percent",
+          "legendFormat": "Django Process CPU (%)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15
+          },
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "2. Memory Usage (RAM & RSS Allocation)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
+      "targets": [
+        {
+          "expr": "system_memory_usage_percent",
+          "legendFormat": "Host System RAM (%)",
+          "refId": "A"
+        },
+        {
+          "expr": "process_memory_rss_bytes / 1024 / 1024",
+          "legendFormat": "Django Process RSS (MB)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15
+          },
+          "unit": "none"
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "id": 101,
+      "title": "Application Traffic & Performance Telemetry",
+      "type": "row"
+    },
+    {
+      "id": 3,
+      "title": "3. Application Request Rate (Throughput)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "targets": [
+        {
+          "expr": "sum(rate(django_http_requests_total[30s])) by (method, handler)",
+          "legendFormat": "{{method}} {{handler}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(django_http_requests_total[30s]))",
+          "legendFormat": "Total Incoming Traffic (req/s)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 20
+          },
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "4. Application Response Time (Average & P95 Latency)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "targets": [
+        {
+          "expr": "(rate(django_http_request_duration_seconds_sum[30s]) / rate(django_http_request_duration_seconds_count[30s])) * 1000",
+          "legendFormat": "Average Latency (ms)",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(django_http_request_duration_seconds_bucket[1m])) by (le)) * 1000",
+          "legendFormat": "P95 Latency SLA Boundary (ms)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 10
+          },
+          "unit": "ms"
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "id": 102,
+      "title": "Error Rates & Performance Test Execution Status",
+      "type": "row"
+    },
+    {
+      "id": 5,
+      "title": "5. Error Rate (Failed HTTP Responses)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 19 },
+      "targets": [
+        {
+          "expr": "(sum(rate(django_http_requests_total{status=~\"[45]..\"}[30s])) / sum(rate(django_http_requests_total[30s]))) * 100",
+          "legendFormat": "Live HTTP Error Rate (%)",
+          "refId": "A"
+        },
+        {
+          "expr": "perf_test_last_execution_error_rate_percent",
+          "legendFormat": "JMeter Test Error Rate (%)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 25
+          },
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1.0 },
+              { "color": "red", "value": 5.0 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "6. Test Execution Status (JMeter Engine Telemetry)",
+      "type": "stat",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 19 },
+      "targets": [
+        {
+          "expr": "perf_test_active_virtual_users",
+          "legendFormat": "Active Virtual Users",
+          "refId": "A"
+        },
+        {
+          "expr": "perf_test_last_execution_throughput_rps",
+          "legendFormat": "Last JMeter Throughput (req/s)",
+          "refId": "B"
+        },
+        {
+          "expr": "perf_test_last_execution_avg_response_time_ms",
+          "legendFormat": "Last Avg Latency (ms)",
+          "refId": "C"
+        },
+        {
+          "expr": "perf_test_last_execution_duration_seconds",
+          "legendFormat": "Last Duration (s)",
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null }
+            ]
+          }
+        }
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      }
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["performance", "jmeter", "django", "observability"],
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": ["5s", "10s", "30s", "1m", "5m"]
+  },
+  "timezone": "browser",
+  "title": "Automated Performance Testing Framework — Observability Dashboard",
+  "uid": "perf-testing-observability",
+  "version": 1
+}

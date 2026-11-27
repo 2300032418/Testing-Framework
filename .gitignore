@@ -1,8 +1,4 @@
-# ==============================================================================
-# Automated Performance Testing Framework - Git Ignore Rules
-# ==============================================================================
-
-# Python & Django
+# Python / Django
 backend/venv/
 backend/.venv/
 env/
@@ -13,14 +9,13 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
-backend/db.sqlite3
-*.sqlite3
-*.sqlite3-journal
+db.sqlite3
+db.sqlite3-journal
 media/
 staticfiles/
 *.log
 
-# Node & React
+# Node / React
 frontend/node_modules/
 node_modules/
 frontend/dist/
@@ -28,13 +23,13 @@ dist/
 .vite/
 *.local
 
-# Environment variables & secrets (Never commit secrets!)
+# Environment variables
 .env
 backend/.env
 frontend/.env
 *.env.local
 
-# IDEs & OS metadata
+# IDEs & System
 .vscode/
 .idea/
 *.swp
@@ -42,11 +37,7 @@ frontend/.env
 Thumbs.db
 .DS_Store
 
-# JMeter Engine Binaries & Execution Artifacts
-apache-jmeter-*.zip
-jmeter/
-backend/storage/executions/*
-!backend/storage/executions/.gitkeep
+# Performance Testing artifacts
 devops/jmeter/results/
 reports/
 *.jtl

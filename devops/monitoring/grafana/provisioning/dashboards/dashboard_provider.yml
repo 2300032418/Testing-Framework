@@ -1,0 +1,15 @@
+# ==============================================================================
+# Grafana Dashboard Provider Configuration
+# Automatically loads dashboards from JSON files in /etc/grafana/dashboards
+# ==============================================================================
+apiVersion: 1
+
+providers:
+  - name: 'Performance Testing Dashboards'
+    orgId: 1
+    folder: 'Observability'
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/dashboards

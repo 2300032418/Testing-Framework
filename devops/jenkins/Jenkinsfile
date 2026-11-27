@@ -23,17 +23,13 @@ pipeline {
     environment {
         PYTHON_VERSION = '3.12'
         NODE_VERSION = '20'
-        PERF_TARGET_HOST = 'localhost'
+        PERF_TARGET_HOST = 'backend'
         PERF_TARGET_PORT = '8000'
         PERF_TARGET_PATH = '/api/sample-target/'
-        // Secure Jenkins credentials identifier (Configured in Jenkins Credentials Store)
         GIT_CREDENTIALS_ID = 'github-ci-credentials'
     }
 
     stages {
-        // ---------------------------------------------------------------------
-        // STAGE 1: Checkout Source Code
-        // ---------------------------------------------------------------------
         stage('Stage 1: Checkout Source Code') {
             steps {
                 echo '=== [Stage 1] Checking out source repository ==='
@@ -48,9 +44,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 2: Install Backend Dependencies
-        // ---------------------------------------------------------------------
         stage('Stage 2: Install Backend Dependencies') {
             steps {
                 echo '=== [Stage 2] Preparing Python Virtual Environment & Dependencies ==='
@@ -76,9 +69,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 3: Run Backend Tests
-        // ---------------------------------------------------------------------
         stage('Stage 3: Run Backend Tests') {
             steps {
                 echo '=== [Stage 3] Executing Django Unit Tests & Validation Check ==='
@@ -104,9 +94,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 4: Install Frontend Dependencies
-        // ---------------------------------------------------------------------
         stage('Stage 4: Install Frontend Dependencies') {
             steps {
                 echo '=== [Stage 4] Installing React NPM Packages ==='
@@ -122,9 +109,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 5: Build Frontend
-        // ---------------------------------------------------------------------
         stage('Stage 5: Build Frontend') {
             steps {
                 echo '=== [Stage 5] Compiling Production Vite SPA Assets ==='
@@ -140,9 +124,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 6: Build Docker Images
-        // ---------------------------------------------------------------------
         stage('Stage 6: Build Docker Images') {
             steps {
                 echo '=== [Stage 6] Building Containerized Images ==='
@@ -156,9 +137,6 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 7: Run Authorized Performance Tests & Quality Gates
-        // ---------------------------------------------------------------------
         stage('Stage 7: Run Authorized Performance Tests') {
             steps {
                 echo '=== [Stage 7] Running Non-GUI JMeter Benchmark & Evaluating SLA Quality Gates ==='
@@ -184,15 +162,10 @@ pipeline {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // STAGE 8: Archive Test Results and Reports
-        // ---------------------------------------------------------------------
         stage('Stage 8: Archive Test Results & Reports') {
             steps {
                 echo '=== [Stage 8] Archiving Artifacts, Telemetry, and Reports ==='
                 archiveArtifacts artifacts: 'devops/jenkins/reports/**', fingerprint: true, allowEmptyArchive: false
-                
-                // Publish HTML Report if publishHTML plugin is available
                 script {
                     try {
                         publishHTML([
@@ -212,9 +185,6 @@ pipeline {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Failure Handling & Pipeline Post Actions
-    // -------------------------------------------------------------------------
     post {
         success {
             echo '================================================================='

@@ -1,0 +1,31 @@
+# ==============================================================================
+# Prometheus Scrape Configuration for Automated Performance Testing Framework
+# ==============================================================================
+global:
+  scrape_interval: 5s       # High frequency scrape for accurate JMeter load test telemetry
+  evaluation_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  # ----------------------------------------------------------------------------
+  # 1. Django REST Backend Application & Telemetry Metrics
+  # ----------------------------------------------------------------------------
+  - job_name: 'django-backend'
+    metrics_path: '/api/metrics/'
+    static_configs:
+      - targets:
+          - 'backend:8000'
+        labels:
+          app: 'performance-testing-framework'
+          tier: 'backend'
+          environment: 'production'
+
+  # ----------------------------------------------------------------------------
+  # 2. Prometheus Self-Monitoring
+  # ----------------------------------------------------------------------------
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          app: 'prometheus'
+          tier: 'observability'
