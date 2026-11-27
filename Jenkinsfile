@@ -28,6 +28,8 @@ pipeline {
         PERF_TARGET_PORT = '8000'
         PERF_TARGET_PATH = '/api/sample-target/'
         GIT_CREDENTIALS_ID = 'github-ci-credentials'
+        // Explicit JMeter path for Linux Jenkins container (bypasses find_jmeter() OS detection)
+        JMETER_BIN = '/usr/local/bin/jmeter'
     }
 
     stages {
