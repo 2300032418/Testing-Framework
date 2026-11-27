@@ -9,6 +9,7 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
+backend/db.sqlite3
 db.sqlite3
 db.sqlite3-journal
 media/
@@ -37,7 +38,17 @@ frontend/.env
 Thumbs.db
 .DS_Store
 
-# Performance Testing artifacts
+# Performance Testing artifacts (Ignore test execution outputs only)
 devops/jmeter/results/
-reports/
+devops/jenkins/reports/*
+!devops/jenkins/reports/.gitkeep
+/reports/
 *.jtl
+apache-jmeter-*.zip
+jmeter/
+backend/storage/executions/*
+!backend/storage/executions/.gitkeep
+
+# Ensure frontend reports page is NEVER ignored
+!frontend/src/pages/reports/
+!frontend/src/pages/reports/**
