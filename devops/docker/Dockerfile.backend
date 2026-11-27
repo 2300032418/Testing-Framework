@@ -1,0 +1,63 @@
+# ==============================================================================
+# Production Dockerfile for Django REST Backend & Headless Apache JMeter
+# ==============================================================================
+FROM python:3.12-slim
+
+# Avoid prompts from apt
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    JMETER_VERSION=5.6.3 \
+    JMETER_HOME=/opt/jmeter \
+    PATH="/opt/jmeter/bin:${PATH}" \
+    JMETER_BIN=/opt/jmeter/bin/jmeter
+
+WORKDIR /app
+
+# 1. Install system dependencies:
+#    - default-jre-headless: required Java runtime for Apache JMeter
+#    - curl, tar, procps: tools to download JMeter and monitor processes
+#    - default-libmysqlclient-dev, pkg-config, gcc: database compilation headers
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    default-jre-headless \
+    curl \
+    tar \
+    procps \
+    netcat-traditional \
+    gcc \
+    default-libmysqlclient-dev \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2. Download and install Apache JMeter 5.6.3
+RUN mkdir -p /opt/jmeter && \
+    curl -fsSL https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz \
+    | tar -xz --strip-components=1 -C /opt/jmeter && \
+    chmod +x /opt/jmeter/bin/jmeter && \
+    ln -sf /opt/jmeter/bin/jmeter /usr/local/bin/jmeter
+
+# 3. Install Python dependencies
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt gunicorn
+
+# 4. Copy backend application source code
+COPY backend/ .
+
+# 5. Prepare persistent storage directory for JMeter execution results (.jtl, logs, test plans)
+RUN mkdir -p /app/storage/executions && chmod -R 777 /app/storage
+
+# 6. Copy and configure entrypoint script
+COPY devops/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
+    sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh
+
+# 7. Expose Django port
+EXPOSE 8000
+
+# 8. Health check against Django health API
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -f http://127.0.0.1:8000/api/health/ || exit 1
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]

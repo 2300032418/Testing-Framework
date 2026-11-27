@@ -1,0 +1,30 @@
+# ==============================================================================
+# Docker Compose for Jenkins CI/CD Controller
+# Enables running Jenkins on Windows via Docker with persistent storage & Docker socket
+# ==============================================================================
+
+services:
+  jenkins:
+    image: jenkins/jenkins:lts-jdk17
+    container_name: perf_testing_jenkins
+    restart: unless-stopped
+    user: root
+    ports:
+      - "8085:8080"
+      - "50000:50000"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - //var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=true
+    networks:
+      - perf_jenkins_net
+
+volumes:
+  jenkins_home:
+    name: perf_jenkins_home_data
+
+networks:
+  perf_jenkins_net:
+    name: perf_jenkins_network
+    driver: bridge

@@ -1,0 +1,119 @@
+# ==============================================================================
+# Automated Performance Testing Framework - Docker Compose Specification
+# Architecture: React SPA (Nginx) <---> Django REST + Apache JMeter <---> MySQL 8.0
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Database Service: MySQL 8.0 with Persistent Volume & Native Auth
+  # ----------------------------------------------------------------------------
+  db:
+    image: mysql:8.0
+    container_name: perf_db
+    restart: unless-stopped
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-perf_testing_db}
+      MYSQL_USER: ${DB_USER:-perf_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-perf_secret_pass_2026}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_secret_pass_2026}
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD:-root_secret_pass_2026} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - perf_network
+
+  # ----------------------------------------------------------------------------
+  # 2. Backend Service: Django REST API + OpenJDK 17 + Apache JMeter 5.6.3
+  # ----------------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: devops/docker/Dockerfile.backend
+    container_name: perf_backend
+    restart: unless-stopped
+    environment:
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:-django-insecure-production-perf-key-replace-in-env}
+      - DJANGO_DEBUG=${DJANGO_DEBUG:-False}
+      - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend,frontend}
+      - DB_ENGINE=django.db.backends.mysql
+      - DB_NAME=${DB_NAME:-perf_testing_db}
+      - DB_USER=${DB_USER:-perf_user}
+      - DB_PASSWORD=${DB_PASSWORD:-perf_secret_pass_2026}
+      - DB_HOST=db
+      - DB_PORT=3306
+      - JMETER_BIN=/opt/jmeter/bin/jmeter
+      - JMETER_ALLOW_LOCAL_TARGETS=${JMETER_ALLOW_LOCAL_TARGETS:-True}
+      - JMETER_MAX_VIRTUAL_USERS=${JMETER_MAX_VIRTUAL_USERS:-10000}
+      - JMETER_MAX_DURATION=${JMETER_MAX_DURATION:-3600}
+      - CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:80,http://127.0.0.1:80,http://localhost
+    ports:
+      - "8000:8000"
+    volumes:
+      - jmeter_storage:/app/storage/executions
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:8000/api/health/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - perf_network
+
+  # ----------------------------------------------------------------------------
+  # 3. Frontend Service: React Vite SPA served via Nginx Reverse Proxy
+  # ----------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: devops/docker/Dockerfile.frontend
+      args:
+        - VITE_API_BASE_URL=/api
+    container_name: perf_frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - perf_network
+
+# ------------------------------------------------------------------------------
+# Persistent Docker Volumes
+# ------------------------------------------------------------------------------
+volumes:
+  mysql_data:
+    name: perf_testing_mysql_data
+    driver: local
+  jmeter_storage:
+    name: perf_testing_jmeter_storage
+    driver: local
+
+# ------------------------------------------------------------------------------
+# Isolated Bridge Network
+# ------------------------------------------------------------------------------
+networks:
+  perf_network:
+    name: perf_testing_network
+    driver: bridge
