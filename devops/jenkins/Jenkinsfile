@@ -168,21 +168,7 @@ pipeline {
             steps {
                 echo '=== [Stage 8] Archiving Artifacts, Telemetry, and Reports ==='
                 archiveArtifacts artifacts: 'devops/jenkins/reports/**', fingerprint: true, allowEmptyArchive: false
-                script {
-                    try {
-                        publishHTML([
-                            allowMissing: false,
-                            alwaysLinkToLastBuild: true,
-                            keepAll: true,
-                            reportDir: 'devops/jenkins/reports',
-                            reportFiles: 'performance_report.html',
-                            reportName: 'Performance Benchmark Report',
-                            reportTitles: 'Automated Performance Test Results'
-                        ])
-                    } catch (Exception e) {
-                        echo "[INFO] publishHTML plugin not active; reports safely archived in artifacts."
-                    }
-                }
+                echo '=== [Stage 8] Reports and raw telemetry successfully archived as build artifacts ==='
             }
         }
     }
