@@ -150,8 +150,8 @@ pipeline {
 
                     if (isUnix()) {
                         sh '''
-                            python3 devops/jenkins/run_ci_performance_test.py || python devops/jenkins/run_ci_performance_test.py
-                            python3 devops/jenkins/evaluate_thresholds.py || python devops/jenkins/evaluate_thresholds.py
+                            python3 devops/jenkins/run_ci_performance_test.py
+                            python3 devops/jenkins/evaluate_thresholds.py
                         '''
                     } else {
                         bat '''

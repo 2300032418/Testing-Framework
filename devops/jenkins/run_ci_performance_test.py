@@ -39,7 +39,21 @@ def find_jmeter():
     if env_jmeter and Path(env_jmeter).exists():
         return env_jmeter
     
-    # Check project local jmeter
+    import shutil
+    # On POSIX/Linux (e.g. Jenkins container), prioritize system Linux jmeter
+    if os.name != 'nt':
+        sys_jmeter = shutil.which('jmeter')
+        if sys_jmeter:
+            return sys_jmeter
+        local_sh = BASE_DIR / 'jmeter' / 'apache-jmeter-5.6.3' / 'bin' / 'jmeter'
+        if local_sh.exists():
+            try:
+                os.chmod(local_sh, 0o755)
+            except Exception:
+                pass
+            return str(local_sh)
+
+    # On Windows, check local jmeter.bat
     local_bat = BASE_DIR / 'jmeter' / 'apache-jmeter-5.6.3' / 'bin' / 'jmeter.bat'
     if local_bat.exists():
         return str(local_bat)
@@ -48,8 +62,6 @@ def find_jmeter():
     if local_sh.exists():
         return str(local_sh)
     
-    # Check system PATH
-    import shutil
     sys_jmeter = shutil.which('jmeter') or shutil.which('jmeter.bat')
     if sys_jmeter:
         return sys_jmeter
