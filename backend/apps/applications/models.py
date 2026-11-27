@@ -45,5 +45,10 @@ class Application(models.Model):
             models.Index(fields=['user', '-created_at']),
         ]
 
+    @property
+    def base_url(self):
+        """Alias for target_url to support standardized architecture naming."""
+        return self.target_url
+
     def __str__(self):
         return f"{self.name} ({self.target_url})"
