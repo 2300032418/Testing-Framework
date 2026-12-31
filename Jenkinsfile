@@ -158,12 +158,29 @@ pipeline {
             steps {
                 echo '=== [Stage 5 & 6] Inspecting Quality Gate Verdict and Analysis Summary ==='
                 script {
-                    def summaryFile = "${env.WORKSPACE}/devops/jenkins/reports/performance_summary.json"
+                    def summaryFile = "devops/jenkins/reports/performance_summary.json"
                     if (fileExists(summaryFile)) {
-                        def summaryText = readFile(summaryFile)
-                        def summary = readJSON text: summaryText
-                        def status = summary.overall_status ?: 'UNKNOWN'
-                        def isPassed = summary.is_passed ?: false
+                        def status = 'UNKNOWN'
+                        def isPassed = 'false'
+                        if (isUnix()) {
+                            status = sh(
+                                script: "python3 -c \"import json; print(json.load(open('${summaryFile}')).get('overall_status', 'UNKNOWN'))\"",
+                                returnStdout: true
+                            ).trim()
+                            isPassed = sh(
+                                script: "python3 -c \"import json; print(str(json.load(open('${summaryFile}')).get('is_passed', False)).lower())\"",
+                                returnStdout: true
+                            ).trim()
+                        } else {
+                            status = bat(
+                                script: "@.\\backend\\venv\\Scripts\\python.exe -c \"import json; print(json.load(open('${summaryFile}')).get('overall_status', 'UNKNOWN'))\"",
+                                returnStdout: true
+                            ).trim()
+                            isPassed = bat(
+                                script: "@.\\backend\\venv\\Scripts\\python.exe -c \"import json; print(str(json.load(open('${summaryFile}')).get('is_passed', False)).lower())\"",
+                                returnStdout: true
+                            ).trim()
+                        }
 
                         echo "=================================================================="
                         echo " Quality Gate Evaluation Summary"
