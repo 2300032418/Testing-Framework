@@ -1,7 +1,9 @@
 import os
+import sys
 import socket
 from datetime import timedelta
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -15,12 +17,18 @@ load_dotenv(BASE_DIR.parent / '.env')
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-dev-key-change-in-production-perf-testing')
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').strip().lower() in ('true', '1', 'yes')
 
+if not DEBUG and 'test' not in sys.argv and SECRET_KEY.startswith('django-insecure-'):
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be set to a strong, non-default secret when DJANGO_DEBUG=False."
+    )
+
+_default_hosts = 'localhost,127.0.0.1,backend,perf_backend,frontend,testserver,*' if DEBUG else 'localhost,127.0.0.1,backend,perf_backend,frontend'
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,backend,perf_backend,frontend,testserver,*').split(',')
+    for host in os.getenv('DJANGO_ALLOWED_HOSTS', _default_hosts).split(',')
     if host.strip()
 ]
-if 'testserver' not in ALLOWED_HOSTS:
+if DEBUG and 'testserver' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('testserver')
 
 # Application definition
@@ -218,7 +226,10 @@ JMETER_BIN = os.getenv(
     'JMETER_BIN',
     str(Path(BASE_DIR).parent / 'jmeter' / 'apache-jmeter-5.6.3' / 'bin' / 'jmeter.bat')
 )
-JMETER_ALLOW_LOCAL_TARGETS = os.getenv('JMETER_ALLOW_LOCAL_TARGETS', 'True').lower() in ('true', '1', 'yes')
+JMETER_ALLOW_LOCAL_TARGETS = os.getenv(
+    'JMETER_ALLOW_LOCAL_TARGETS',
+    'True' if DEBUG else 'False'
+).lower() in ('true', '1', 'yes')
 JMETER_MAX_VIRTUAL_USERS = int(os.getenv('JMETER_MAX_VIRTUAL_USERS', '10000'))
 JMETER_MAX_DURATION = int(os.getenv('JMETER_MAX_DURATION', '3600'))
 JMETER_STORAGE_DIR = BASE_DIR / 'storage' / 'executions'

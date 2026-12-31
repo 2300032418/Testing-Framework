@@ -10,22 +10,40 @@ from django.conf import settings
 def health_check(request):
     """
     Health check endpoint returning the status of the backend API
-    and database configuration details.
+    and verifying live database connectivity.
     """
     db_config = settings.DATABASES['default']
+    db_status = 'unhealthy'
+    db_connected = False
+    db_error = None
+
+    try:
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        db_status = 'healthy'
+        db_connected = True
+    except Exception as e:
+        db_error = str(e)
+
+    status_code = 200 if db_connected else 503
     return Response({
-        'status': 'healthy',
+        'status': 'healthy' if db_connected else 'unhealthy',
         'service': 'Automated Performance Testing Framework API',
         'version': '1.0.0',
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'database': {
+            'status': db_status,
+            'connected': db_connected,
             'engine': db_config.get('ENGINE'),
             'host': db_config.get('HOST', 'localhost'),
             'name': str(db_config.get('NAME')),
             'port': db_config.get('PORT', 3306),
+            'error': db_error,
         },
         'environment': 'development' if settings.DEBUG else 'production'
-    })
+    }, status=status_code)
 
 
 @api_view(['GET'])

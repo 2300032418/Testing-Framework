@@ -4,8 +4,8 @@ import { Activity, Lock, Mail, Eye, EyeOff, AlertCircle, Info } from 'lucide-rea
 import { useAuth } from '../../context/AuthContext';
 
 const LoginPage = () => {
-  const [email, setEmail] = useState('admin@devops.internal');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');

@@ -8,7 +8,6 @@ from django.utils import timezone as dj_timezone
 from rest_framework.exceptions import ValidationError
 
 from .url_validator import URLSafetyValidator
-from .jtl_parser import JTLParser
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +75,10 @@ class JMeterExecutionEngine:
 
         # 3. URL Safety & SSRF Validation
         url_components = URLSafetyValidator.validate_and_parse(app.target_url)
+        endpoint = (test_config.target_endpoint or '/').strip()
+        if endpoint and endpoint != '/' and url_components['path'] == '/':
+            url_components['path'] = endpoint if endpoint.startswith('/') else f"/{endpoint}"
+            url_components['full_url'] = f"{url_components['full_url'].rstrip('/')}{url_components['path']}"
 
         # 4. Prepare isolated execution workspace
         run_storage_dir = Path(settings.BASE_DIR) / 'storage' / 'executions' / str(execution.run_id)
@@ -112,7 +115,8 @@ class JMeterExecutionEngine:
             f"[{execution.started_at.isoformat()}] [INFO] Launching Apache JMeter non-GUI test run: {execution.run_id}\n"
             f"Target URL: {url_components['full_url']} (Host: {url_components['host']}, Port: {url_components['port']}, Path: {url_components['path']})\n"
             f"Archetype: {test_config.test_type} | VUs: {test_config.virtual_users} | Ramp-up: {ramp_up}s | Duration: {test_config.duration}s\n"
-            f"SLA Criteria: Max Latency <= {test_config.threshold_max_latency}ms | Error Rate <= {test_config.threshold_error_rate}%\n"
+            f"SLA Criteria: Avg <= {test_config.threshold_avg_latency}ms | P95 <= {test_config.threshold_p95_latency}ms | "
+            f"Error Rate <= {test_config.threshold_error_rate}% | Min Throughput >= {test_config.threshold_min_throughput} req/s\n"
             f"JMeter Binary: {jmeter_bin}\n"
             f"Workspace: {run_storage_dir}\n"
         )
@@ -145,14 +149,28 @@ class JMeterExecutionEngine:
         stderr_text = ""
         exit_code = 0
 
+        # Prepare isolated subprocess environment with proper JMETER_BIN and JMETER_HOME paths
+        sub_env = os.environ.copy()
+        if os.name == 'nt' or jmeter_bin.endswith('.bat'):
+            # On Windows batch files, JMETER_BIN is expected to be a directory ending in '\'
+            bin_dir = str(Path(jmeter_bin).resolve().parent)
+            if not bin_dir.endswith('\\'):
+                bin_dir += '\\'
+            sub_env['JMETER_BIN'] = bin_dir
+            sub_env['JMETER_HOME'] = str(Path(jmeter_bin).resolve().parent.parent)
+        else:
+            sub_env['JMETER_BIN'] = str(Path(jmeter_bin).resolve())
+            sub_env['JMETER_HOME'] = str(Path(jmeter_bin).resolve().parent.parent)
+
         try:
-            # We use shell=False for security and pass an exact arguments list
+            # We use shell=False for security and pass an exact arguments list with explicit environment
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=timeout_seconds,
-                shell=False
+                shell=False,
+                env=sub_env
             )
             stdout_text = proc.stdout or ""
             stderr_text = proc.stderr or ""
@@ -176,28 +194,28 @@ class JMeterExecutionEngine:
         if stderr_text:
             execution.logs += f"\n--- JMeter Process Stderr ---\n{stderr_text}\n"
 
-        # 10. Parse REAL metrics from generated JTL file
-        real_metrics = JTLParser.parse_jtl(
-            str(jtl_file),
-            configured_duration=test_config.duration,
-            target_thresholds={
-                'threshold_max_latency': test_config.threshold_max_latency,
-                'threshold_error_rate': test_config.threshold_error_rate,
+        # Check if JMeter execution succeeded and generated output
+        if exit_code != 0 or not jtl_file.exists() or jtl_file.stat().st_size == 0:
+            from .unified_execution_service import UnifiedExecutionService
+            err_msg = stderr_text.strip() or stdout_text.strip() or "JMeter execution failed or produced no output."
+            UnifiedExecutionService.mark_execution_failed(
+                execution,
+                f"JMeter error (code {exit_code}): {err_msg[:250]}"
+            )
+            return {
+                'execution': execution,
+                'result': None,
+                'report': None,
+                'metrics': None,
+                'exit_code': exit_code,
+                'jtl_path': str(jtl_file) if jtl_file.exists() else None,
             }
-        )
-
-        # 11. Feed real metrics into PerformanceExecutionService to evaluate SLA and persist
-        from .execution_service import PerformanceExecutionService
-        execution, result, report = PerformanceExecutionService.complete_execution_with_metrics(
-            execution,
-            telemetry_data=real_metrics
-        )
 
         return {
             'execution': execution,
-            'result': result,
-            'report': report,
-            'metrics': real_metrics,
+            'result': None,
+            'report': None,
+            'metrics': None,
             'exit_code': exit_code,
             'jtl_path': str(jtl_file),
         }

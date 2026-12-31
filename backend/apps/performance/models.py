@@ -155,50 +155,74 @@ class PerformanceResult(models.Model):
     )
     total_requests = models.PositiveIntegerField(
         default=0,
+        null=True,
+        blank=True,
         help_text='Total count of requests processed during the test run.'
     )
     successful_requests = models.PositiveIntegerField(
         default=0,
+        null=True,
+        blank=True,
         help_text='Total count of successful (HTTP 2xx/3xx) transactions.'
     )
     failed_requests = models.PositiveIntegerField(
         default=0,
+        null=True,
+        blank=True,
         help_text='Total count of failed (HTTP 4xx/5xx/timeout) requests.'
     )
     avg_response_time = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='Mean response latency in milliseconds.'
     )
     min_response_time = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='Minimum response latency in milliseconds.'
     )
     max_response_time = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='Maximum response latency in milliseconds.'
     )
     p50 = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='50th percentile (median) response latency in ms.'
     )
     p90 = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='90th percentile response latency in ms.'
     )
     p95 = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='95th percentile response latency in ms.'
     )
     p99 = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='99th percentile response latency in ms.'
     )
     throughput = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='Completed transactions per second (req/s).'
     )
     error_rate = models.FloatField(
         default=0.0,
+        null=True,
+        blank=True,
         help_text='Percentage of total requests resulting in errors.'
     )
     is_passed = models.BooleanField(

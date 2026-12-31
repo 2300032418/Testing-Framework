@@ -18,7 +18,7 @@ scrape_configs:
         labels:
           app: 'performance-testing-framework'
           tier: 'backend'
-          environment: 'production'
+          environment: 'docker'
 
   # ----------------------------------------------------------------------------
   # 2. Prometheus Self-Monitoring

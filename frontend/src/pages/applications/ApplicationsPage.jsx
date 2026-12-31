@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Layers,
   Plus,
@@ -8,6 +9,8 @@ import {
   Trash2,
   Globe,
   Calendar,
+  Eye,
+  Sliders,
 } from 'lucide-react';
 import Modal from '../../components/common/Modal';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -16,20 +19,25 @@ import EmptyState from '../../components/common/EmptyState';
 import AlertBanner from '../../components/common/AlertBanner';
 import {
   getApplications,
+  getApplicationDetail,
   createApplication,
   updateApplication,
   deleteApplication,
+  extractApiError,
 } from '../../services/api';
 
 const ApplicationsPage = () => {
+  const navigate = useNavigate();
   const [apps, setApps] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [alert, setAlert] = useState(null);
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedApp, setSelectedApp] = useState(null);
 
@@ -38,6 +46,7 @@ const ApplicationsPage = () => {
     name: '',
     targetUrl: '',
     description: '',
+    status: 'Active',
   });
   const [formError, setFormError] = useState('');
 
@@ -45,9 +54,10 @@ const ApplicationsPage = () => {
     setLoading(true);
     try {
       const res = await getApplications();
-      setApps(res.data || []);
+      const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
+      setApps(list);
     } catch (err) {
-      setAlert({ type: 'danger', message: 'Failed to retrieve applications.' });
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to retrieve applications.') });
     } finally {
       setLoading(false);
     }
@@ -58,7 +68,7 @@ const ApplicationsPage = () => {
   }, []);
 
   const handleOpenAdd = () => {
-    setFormData({ name: '', targetUrl: '', description: '' });
+    setFormData({ name: '', targetUrl: '', description: '', status: 'Active' });
     setFormError('');
     setIsAddModalOpen(true);
   };
@@ -69,9 +79,23 @@ const ApplicationsPage = () => {
       name: app.name,
       targetUrl: app.targetUrl,
       description: app.description || '',
+      status: app.status || 'Active',
     });
     setFormError('');
     setIsEditModalOpen(true);
+  };
+
+  const handleOpenView = async (app) => {
+    setSelectedApp(app);
+    setIsViewModalOpen(true);
+    try {
+      const res = await getApplicationDetail(app.id);
+      if (res.data) {
+        setSelectedApp(res.data);
+      }
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to load application details.') });
+    }
   };
 
   const handleOpenDelete = (app) => {
@@ -83,9 +107,12 @@ const ApplicationsPage = () => {
     if (!formData.name.trim()) return 'Application name is required.';
     if (!formData.targetUrl.trim()) return 'Target URL endpoint is required.';
     try {
-      new URL(formData.targetUrl);
+      const parsed = new URL(formData.targetUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return 'Target URL must start with http:// or https://';
+      }
     } catch (_) {
-      return 'Please enter a valid URL (e.g., https://api.service.io).';
+      return 'Please enter a valid URL (e.g., http://127.0.0.1:8000/api/sample-target/).';
     }
     return '';
   };
@@ -98,13 +125,21 @@ const ApplicationsPage = () => {
       return;
     }
 
+    setSubmitting(true);
     try {
-      await createApplication(formData);
+      await createApplication({
+        name: formData.name.trim(),
+        targetUrl: formData.targetUrl.trim(),
+        description: formData.description.trim(),
+        status: formData.status,
+      });
       setIsAddModalOpen(false);
-      setAlert({ type: 'success', message: `Application "${formData.name}" successfully registered!` });
+      setAlert({ type: 'success', message: `Application "${formData.name}" successfully registered.` });
       fetchApps();
     } catch (err) {
-      setFormError('Failed to register application.');
+      setFormError(extractApiError(err, 'Failed to register application.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -116,31 +151,47 @@ const ApplicationsPage = () => {
       return;
     }
 
+    setSubmitting(true);
     try {
-      await updateApplication(selectedApp.id, formData);
+      await updateApplication(selectedApp.id, {
+        name: formData.name.trim(),
+        targetUrl: formData.targetUrl.trim(),
+        description: formData.description.trim(),
+        status: formData.status,
+      });
       setIsEditModalOpen(false);
       setAlert({ type: 'success', message: `Application "${formData.name}" updated successfully.` });
       fetchApps();
     } catch (err) {
-      setFormError('Failed to update application details.');
+      setFormError(extractApiError(err, 'Failed to update application details.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleDelete = async () => {
+    setSubmitting(true);
     try {
       await deleteApplication(selectedApp.id);
       setIsDeleteModalOpen(false);
-      setAlert({ type: 'warning', message: `Application "${selectedApp.name}" was removed.` });
+      setAlert({ type: 'warning', message: `Application "${selectedApp.name}" was deleted.` });
       fetchApps();
     } catch (err) {
-      setAlert({ type: 'danger', message: 'Failed to delete application.' });
+      setIsDeleteModalOpen(false);
+      setAlert({
+        type: 'danger',
+        message: extractApiError(err, 'Failed to delete application. Ensure no executions are currently RUNNING.'),
+      });
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const filteredApps = apps.filter(
     (app) =>
-      app.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      app.targetUrl.toLowerCase().includes(searchQuery.toLowerCase())
+      (app.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (app.targetUrl || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (app.description || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -152,7 +203,7 @@ const ApplicationsPage = () => {
             Target Applications
           </h1>
           <p className="page-subtitle">
-            Register and manage target web applications and microservice endpoints for performance testing.
+            Register, inspect, edit, and manage target web applications and APIs for automated performance testing.
           </p>
         </div>
         <div className="header-actions">
@@ -187,7 +238,7 @@ const ApplicationsPage = () => {
             type="text"
             className="form-input"
             style={{ paddingLeft: '2.5rem' }}
-            placeholder="Search by application name or target URL..."
+            placeholder="Search by application name, target URL, or description..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -227,7 +278,7 @@ const ApplicationsPage = () => {
             <thead>
               <tr>
                 <th>Application Name</th>
-                <th>Target Endpoint URL</th>
+                <th>Target URL</th>
                 <th>Description</th>
                 <th>Status</th>
                 <th>Registered Date</th>
@@ -244,11 +295,12 @@ const ApplicationsPage = () => {
                           width: 32,
                           height: 32,
                           borderRadius: 6,
-                          backgroundColor: 'rgba(37, 99, 235, 0.1)',
+                          backgroundColor: 'rgba(6, 182, 212, 0.12)',
                           color: 'var(--accent-primary)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          flexShrink: 0,
                         }}
                       >
                         <Globe size={16} />
@@ -268,7 +320,7 @@ const ApplicationsPage = () => {
                         alignItems: 'center',
                         gap: '0.35rem',
                         color: 'var(--accent-primary)',
-                        fontFamily: 'monospace',
+                        fontFamily: 'var(--font-mono)',
                         fontSize: '0.82rem',
                       }}
                     >
@@ -285,11 +337,19 @@ const ApplicationsPage = () => {
                   <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                       <Calendar size={13} />
-                      {app.createdAt ? new Date(app.createdAt).toLocaleDateString() : 'Recent'}
+                      {app.createdAt ? new Date(app.createdAt).toLocaleDateString() : '-'}
                     </div>
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleOpenView(app)}
+                        title="View Application Details"
+                      >
+                        <Eye size={13} />
+                        View
+                      </button>
                       <button
                         className="btn btn-secondary btn-sm"
                         onClick={() => handleOpenEdit(app)}
@@ -314,6 +374,70 @@ const ApplicationsPage = () => {
         </div>
       )}
 
+      {/* View Application Details Modal */}
+      <Modal
+        isOpen={isViewModalOpen}
+        onClose={() => setIsViewModalOpen(false)}
+        title={`Application Details: ${selectedApp?.name || ''}`}
+        footer={
+          <>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                setIsViewModalOpen(false);
+                navigate('/tests/create');
+              }}
+            >
+              <Sliders size={14} />
+              Configure Test
+            </button>
+            <button className="btn btn-primary" onClick={() => setIsViewModalOpen(false)}>
+              Close
+            </button>
+          </>
+        }
+      >
+        {selectedApp && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem', background: 'var(--bg-surface)', borderRadius: 8, border: '1px solid var(--border-color)' }}>
+              <div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Application ID</div>
+                <div className="mono" style={{ fontWeight: 700 }}>#{selectedApp.id}</div>
+              </div>
+              <StatusBadge status={selectedApp.status || 'Active'} />
+            </div>
+
+            <div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Name</div>
+              <div style={{ fontWeight: 600 }}>{selectedApp.name}</div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Target URL</div>
+              <div className="mono" style={{ fontSize: '0.85rem', color: 'var(--accent-primary)', wordBreak: 'break-all' }}>
+                {selectedApp.targetUrl}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Description</div>
+              <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                {selectedApp.description || 'No description provided.'}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              <div>
+                <strong>Created:</strong> {selectedApp.createdAt ? new Date(selectedApp.createdAt).toLocaleString() : '-'}
+              </div>
+              <div>
+                <strong>Updated:</strong> {selectedApp.updatedAt ? new Date(selectedApp.updatedAt).toLocaleString() : '-'}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Add Application Modal */}
       <Modal
         isOpen={isAddModalOpen}
@@ -321,18 +445,18 @@ const ApplicationsPage = () => {
         title="Register New Application"
         footer={
           <>
-            <button className="btn btn-secondary" onClick={() => setIsAddModalOpen(false)}>
+            <button className="btn btn-secondary" onClick={() => setIsAddModalOpen(false)} disabled={submitting}>
               Cancel
             </button>
-            <button className="btn btn-primary" onClick={handleCreate}>
-              Register Service
+            <button className="btn btn-primary" onClick={handleCreate} disabled={submitting}>
+              {submitting ? 'Registering...' : 'Register Service'}
             </button>
           </>
         }
       >
         <form onSubmit={handleCreate}>
           {formError && (
-            <div className="form-error" style={{ marginBottom: '1rem', padding: '0.5rem', background: 'var(--status-danger-bg)', borderRadius: 4 }}>
+            <div className="form-error" style={{ marginBottom: '1rem', padding: '0.6rem', background: 'var(--status-danger-bg)', borderRadius: 4 }}>
               {formError}
             </div>
           )}
@@ -343,7 +467,7 @@ const ApplicationsPage = () => {
             <input
               type="text"
               className="form-input"
-              placeholder="e.g., Billing Microservice API"
+              placeholder="e.g., Sample Target Microservice"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             />
@@ -355,12 +479,12 @@ const ApplicationsPage = () => {
             <input
               type="url"
               className="form-input"
-              placeholder="https://billing.internal/api/v1/invoices"
+              placeholder="http://127.0.0.1:8000/api/sample-target/"
               value={formData.targetUrl}
               onChange={(e) => setFormData({ ...formData, targetUrl: e.target.value })}
             />
             <div className="form-helper">
-              Must include protocol (http:// or https://)
+              Must include http:// or https:// protocol and valid hostname.
             </div>
           </div>
           <div className="form-group">
@@ -380,21 +504,21 @@ const ApplicationsPage = () => {
       <Modal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
-        title={`Edit Application: ${selectedApp?.name}`}
+        title={`Edit Application: ${selectedApp?.name || ''}`}
         footer={
           <>
-            <button className="btn btn-secondary" onClick={() => setIsEditModalOpen(false)}>
+            <button className="btn btn-secondary" onClick={() => setIsEditModalOpen(false)} disabled={submitting}>
               Cancel
             </button>
-            <button className="btn btn-primary" onClick={handleUpdate}>
-              Save Changes
+            <button className="btn btn-primary" onClick={handleUpdate} disabled={submitting}>
+              {submitting ? 'Saving...' : 'Save Changes'}
             </button>
           </>
         }
       >
         <form onSubmit={handleUpdate}>
           {formError && (
-            <div className="form-error" style={{ marginBottom: '1rem', padding: '0.5rem', background: 'var(--status-danger-bg)', borderRadius: 4 }}>
+            <div className="form-error" style={{ marginBottom: '1rem', padding: '0.6rem', background: 'var(--status-danger-bg)', borderRadius: 4 }}>
               {formError}
             </div>
           )}
@@ -419,6 +543,17 @@ const ApplicationsPage = () => {
               value={formData.targetUrl}
               onChange={(e) => setFormData({ ...formData, targetUrl: e.target.value })}
             />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Status</label>
+            <select
+              className="form-select"
+              value={formData.status}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+            >
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
           </div>
           <div className="form-group">
             <label className="form-label">Service Description</label>
@@ -439,11 +574,11 @@ const ApplicationsPage = () => {
         title="Confirm Application Deletion"
         footer={
           <>
-            <button className="btn btn-secondary" onClick={() => setIsDeleteModalOpen(false)}>
+            <button className="btn btn-secondary" onClick={() => setIsDeleteModalOpen(false)} disabled={submitting}>
               Cancel
             </button>
-            <button className="btn btn-danger" onClick={handleDelete}>
-              Delete Service
+            <button className="btn btn-danger" onClick={handleDelete} disabled={submitting}>
+              {submitting ? 'Deleting...' : 'Delete Application'}
             </button>
           </>
         }
@@ -452,7 +587,7 @@ const ApplicationsPage = () => {
           Are you sure you want to delete <strong>{selectedApp?.name}</strong>?
         </p>
         <p style={{ fontSize: '0.85rem', color: 'var(--status-danger)', marginTop: '0.75rem' }}>
-          Warning: Associated performance test plans and historical reports will lose endpoint linkage.
+          Associated test configurations, execution records, and reports will be permanently removed. Deletion is blocked if any test execution is currently RUNNING.
         </p>
       </Modal>
     </div>

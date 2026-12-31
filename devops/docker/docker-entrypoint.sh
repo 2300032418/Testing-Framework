@@ -58,9 +58,13 @@ fi
 echo "Applying database migrations..."
 python manage.py migrate --noinput
 
-# 5. Populate initial seed data (Applications, Test Plans, Demo Metrics)
-echo "Checking and seeding initial framework data..."
-python manage.py seed_data || echo "Seed data step completed or skipped."
+# 5. Populate initial seed data only in debug/local mode or when explicitly requested
+if [ "${DJANGO_DEBUG}" = "True" ] || [ "${DJANGO_DEBUG}" = "true" ] || [ "${AUTO_SEED_DATA}" = "True" ]; then
+    echo "Checking and seeding initial framework data..."
+    python manage.py seed_data || echo "Seed data step completed or skipped."
+else
+    echo "Production mode (DJANGO_DEBUG=${DJANGO_DEBUG}): skipping automatic demo seed_data."
+fi
 
 # 6. Execute the main container command
 echo "Starting Django Application Server..."

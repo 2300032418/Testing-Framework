@@ -4,6 +4,7 @@ Collects real process, system, HTTP, and performance test telemetry.
 """
 import time
 import os
+import logging
 from django.http import HttpResponse
 from prometheus_client import (
     Counter,
@@ -19,6 +20,8 @@ try:
     PSUTIL_AVAILABLE = True
 except ImportError:
     PSUTIL_AVAILABLE = False
+
+logger = logging.getLogger(__name__)
 
 # ==============================================================================
 # 1. System & Host Hardware Telemetry (Real System Metrics)
@@ -129,30 +132,63 @@ def update_system_metrics():
         PROCESS_CPU_USAGE.set(process.cpu_percent(interval=None))
         PROCESS_MEMORY_RSS_BYTES.set(process.memory_info().rss)
     except Exception:
-        pass
+        logger.exception("Failed to collect host/process system metrics for Prometheus.")
+
+
+def record_execution_metric(status: str, test_type: str = 'Unknown'):
+    """Increments PERF_EXECUTIONS_TOTAL counter for a completed or failed execution."""
+    try:
+        PERF_EXECUTIONS_TOTAL.labels(
+            status=str(status or 'UNKNOWN'),
+            test_type=str(test_type or 'Unknown')
+        ).inc()
+    except Exception:
+        logger.exception("Failed to increment perf_test_executions_total counter.")
 
 
 def update_database_execution_stats():
-    """Syncs test execution counts from database if models are ready."""
+    """Syncs active virtual users and latest completed execution metrics from database."""
     try:
         from apps.performance.models import TestExecution
-        active_count = TestExecution.objects.filter(status='RUNNING').count()
-        # Sum of vusers from active tests
-        active_tests = TestExecution.objects.filter(status='RUNNING')
-        total_vusers = sum(test.test_plan.virtual_users for test in active_tests if test.test_plan)
+
+        active_tests = TestExecution.objects.filter(status='RUNNING').select_related('test_configuration')
+        total_vusers = sum(
+            test.test_configuration.virtual_users
+            for test in active_tests
+            if test.test_configuration_id and test.test_configuration
+        )
         PERF_ACTIVE_VIRTUAL_USERS.set(total_vusers)
 
-        # Update last execution metrics if exists
-        last_exec = TestExecution.objects.filter(status='COMPLETED').order_by('-completed_at').first()
+        # Update last completed execution metrics if present
+        last_exec = (
+            TestExecution.objects.filter(status='COMPLETED')
+            .select_related('result')
+            .order_by('-ended_at', '-id')
+            .first()
+        )
         if last_exec:
+            if last_exec.started_at and last_exec.ended_at:
+                duration_sec = max((last_exec.ended_at - last_exec.started_at).total_seconds(), 0.0)
+            else:
+                duration_sec = 0.0
+            PERF_LAST_DURATION_SECONDS.set(round(duration_sec, 3))
+
             res = getattr(last_exec, 'result', None)
             if res:
-                PERF_LAST_DURATION_SECONDS.set(last_exec.actual_duration_seconds or 0)
-                PERF_LAST_THROUGHPUT_RPS.set(float(res.throughput or 0))
-                PERF_LAST_ERROR_RATE_PERCENT.set(float(res.error_rate or 0))
-                PERF_LAST_AVG_LATENCY_MS.set(float(res.avg_response_time or 0))
+                PERF_LAST_THROUGHPUT_RPS.set(float(res.throughput or 0.0))
+                PERF_LAST_ERROR_RATE_PERCENT.set(float(res.error_rate or 0.0))
+                PERF_LAST_AVG_LATENCY_MS.set(float(res.avg_response_time or 0.0))
+            else:
+                PERF_LAST_THROUGHPUT_RPS.set(0.0)
+                PERF_LAST_ERROR_RATE_PERCENT.set(0.0)
+                PERF_LAST_AVG_LATENCY_MS.set(0.0)
+        else:
+            PERF_LAST_DURATION_SECONDS.set(0.0)
+            PERF_LAST_THROUGHPUT_RPS.set(0.0)
+            PERF_LAST_ERROR_RATE_PERCENT.set(0.0)
+            PERF_LAST_AVG_LATENCY_MS.set(0.0)
     except Exception:
-        pass
+        logger.exception("Failed to update database execution stats for Prometheus metrics.")
 
 
 def metrics_view(request):

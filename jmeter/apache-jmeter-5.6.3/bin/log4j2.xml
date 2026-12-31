@@ -50,7 +50,7 @@
 
     <Root level="info">
       <AppenderRef ref="jmeter-log" />
-      <AppenderRef ref="gui-log-event" />
+      <!-- <AppenderRef ref="gui-log-event" /> -->
     </Root>
 
     <Logger name="org.apache.jmeter.junit" level="debug" />

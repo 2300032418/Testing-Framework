@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Layers,
@@ -11,11 +11,16 @@ import {
   PlusCircle,
   Activity,
   Zap,
+  AlertTriangle,
+  ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
   AreaChart,
   Area,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -23,87 +28,84 @@ import {
   Legend,
   BarChart,
   Bar,
+  Cell,
 } from 'recharts';
 import MetricCard from '../../components/common/MetricCard';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/common/EmptyState';
 import AlertBanner from '../../components/common/AlertBanner';
-import { getApplications, getExecutions } from '../../services/api';
+import { getDashboardSummary, getExecutions, extractApiError } from '../../services/api';
+
+const tooltipStyle = {
+  backgroundColor: 'var(--bg-card)',
+  borderColor: 'var(--border-color)',
+  color: 'var(--text-primary)',
+  borderRadius: 8,
+  boxShadow: 'var(--shadow-md)',
+};
 
 const DashboardPage = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [apps, setApps] = useState([]);
-  const [executions, setExecutions] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [recentExecutions, setRecentExecutions] = useState([]);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    const loadDashboardData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [appRes, execRes] = await Promise.all([
-          getApplications(),
-          getExecutions(),
-        ]);
-        setApps(appRes.data || []);
-        setExecutions(execRes.data || []);
-      } catch (err) {
-        console.error('Failed to load dashboard data:', err);
-        setError(err.response?.data?.detail || 'Unable to retrieve dashboard metrics from backend.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadDashboardData();
+  const loadDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [summaryRes, execRes] = await Promise.all([
+        getDashboardSummary(),
+        getExecutions({ page: 1, page_size: 5 }),
+      ]);
+      setSummary(summaryRes.data || {});
+      setRecentExecutions(Array.isArray(execRes.data) ? execRes.data : []);
+    } catch (err) {
+      setError(extractApiError(err, 'Unable to retrieve dashboard telemetry from backend.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const totalApps = apps.length;
-  const totalExecutions = executions.length;
-  const successfulTests = executions.filter((e) => (e.status || '').toUpperCase() === 'COMPLETED').length;
-  const failedTests = executions.filter((e) => (e.status || '').toUpperCase() === 'FAILED').length;
-
-  const validLatencyRuns = executions.filter(
-    (e) => (e.result?.avgResponseTime || e.avgResponseTime || 0) > 0
-  );
-  const avgLatency =
-    validLatencyRuns.length > 0
-      ? Math.round(
-          validLatencyRuns.reduce(
-            (acc, curr) => acc + (curr.result?.avgResponseTime || curr.avgResponseTime || 0),
-            0
-          ) / validLatencyRuns.length
-        )
-      : 0;
-
-  // Real database telemetry points for Recharts
-  const dynamicTelemetryTrend = executions
-    .filter((e) => (e.result?.avgResponseTime || e.avgResponseTime || 0) > 0)
-    .slice(-6)
-    .map((exec) => ({
-      timestamp: exec.runId || `Run #${exec.id}`,
-      avgLatency: exec.result?.avgResponseTime || exec.avgResponseTime || 0,
-      p95Latency: exec.result?.p95 || exec.p95 || 0,
-      throughput: exec.result?.throughput || exec.throughput || 0,
-    }));
-
-  const testTypeDistribution = [
-    {
-      name: 'Completed Runs',
-      count: successfulTests,
-      fill: '#10b981',
-    },
-    {
-      name: 'Failed SLA Runs',
-      count: failedTests,
-      fill: '#f43f5e',
-    },
-  ];
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
 
   if (loading) {
-    return <LoadingSpinner message="Aggregating performance metrics from MySQL database..." />;
+    return <LoadingSpinner message="Loading performance metrics from backend database..." />;
   }
+
+  const totalApps = summary?.totalApplications ?? 0;
+  const totalConfigs = summary?.totalConfigurations ?? 0;
+  const totalExecutions = summary?.totalExecutions ?? 0;
+  const successfulTests = summary?.completedExecutions ?? 0;
+  const failedTests = summary?.failedExecutions ?? 0;
+  const avgLatency = summary?.avgResponseTime ?? 0;
+  const avgP95 = summary?.avgP95Latency ?? 0;
+  const avgThroughput = summary?.avgThroughput ?? 0;
+  const overallStatus = summary?.overallStatus || 'NO_DATA';
+
+  const trends = Array.isArray(summary?.trends) ? summary.trends : [];
+  const healthDist = summary?.healthDistribution || { HEALTHY: 0, WARNING: 0, CRITICAL: 0 };
+
+  const distributionData = [
+    { name: 'HEALTHY', count: healthDist.HEALTHY || 0, fill: '#10b981' },
+    { name: 'WARNING', count: healthDist.WARNING || 0, fill: '#f59e0b' },
+    { name: 'CRITICAL', count: healthDist.CRITICAL || 0, fill: '#f43f5e' },
+  ];
+
+  const totalAnalyzed = (healthDist.HEALTHY || 0) + (healthDist.WARNING || 0) + (healthDist.CRITICAL || 0);
+
+  const overallColor =
+    overallStatus === 'CRITICAL'
+      ? '#f43f5e'
+      : overallStatus === 'WARNING'
+        ? '#f59e0b'
+        : overallStatus === 'HEALTHY'
+          ? '#10b981'
+          : '#94a3b8';
 
   return (
     <div>
@@ -129,17 +131,21 @@ const DashboardPage = () => {
             Performance Operations Dashboard
           </h1>
           <p className="page-subtitle">
-            Live telemetry, application benchmarking status, and test execution history from backend database.
+            Live aggregated KPIs, SLA health distribution, and trend telemetry from {totalApps} registered application{totalApps === 1 ? '' : 's'} and {totalConfigs} test configuration{totalConfigs === 1 ? '' : 's'}.
           </p>
         </div>
         <div className="header-actions">
+          <button className="btn btn-secondary" onClick={loadDashboardData}>
+            <RefreshCw size={15} />
+            Refresh
+          </button>
           <button className="btn btn-secondary" onClick={() => navigate('/applications')}>
             <Layers size={15} />
             Applications ({totalApps})
           </button>
           <button className="btn btn-primary" onClick={() => navigate('/tests/create')}>
             <PlusCircle size={15} />
-            New Test Scenario
+            New Test Configuration
           </button>
         </div>
       </div>
@@ -150,131 +156,211 @@ const DashboardPage = () => {
         onDismiss={() => setError(null)}
       />
 
-      {/* KPI Metric Cards */}
+      {/* KPI Metric Cards (All 7 required KPIs) */}
       <div className="metric-grid">
         <MetricCard
-          label="Registered Services"
-          value={totalApps}
-          subtext="Owned target microservices"
-          icon={Layers}
-          color="#06b6d4"
-        />
-        <MetricCard
-          label="Total Test Runs"
+          label="Total Test Executions"
           value={totalExecutions}
-          subtext="Database execution records"
+          subtext="MANUAL_UI & JENKINS_CI runs"
           icon={PlaySquare}
           color="#8b5cf6"
         />
         <MetricCard
-          label="Successful Tests"
+          label="Successful Executions"
           value={successfulTests}
-          subtext={`${totalExecutions ? Math.round((successfulTests / totalExecutions) * 100) : 0}% SLA compliance rate`}
+          subtext={`${summary?.passRate ?? 0}% SLA pass rate`}
           icon={CheckCircle2}
           color="#10b981"
         />
         <MetricCard
-          label="Failed Tests"
+          label="Failed Executions"
           value={failedTests}
-          subtext="SLA breaches or timeouts"
+          subtext="Execution or JTL failures"
           icon={XCircle}
           color="#f43f5e"
         />
         <MetricCard
           label="Avg Response Time"
           value={`${avgLatency} ms`}
-          subtext="Mean latency across test runs"
+          subtext="Mean across completed runs"
           icon={Clock}
+          color="#06b6d4"
+        />
+        <MetricCard
+          label="Average P95 Latency"
+          value={`${avgP95} ms`}
+          subtext="Mean 95th percentile (NIST-7)"
+          icon={TrendingUp}
           color="#f59e0b"
+        />
+        <MetricCard
+          label="Average Throughput"
+          value={`${avgThroughput} req/s`}
+          subtext="Mean request rate"
+          icon={Zap}
+          color="#3b82f6"
+        />
+        <MetricCard
+          label="Overall Performance Status"
+          value={overallStatus === 'NO_DATA' ? 'N/A' : overallStatus}
+          subtext={
+            overallStatus === 'CRITICAL'
+              ? 'Critical SLA violations detected'
+              : overallStatus === 'WARNING'
+                ? 'Moderate SLA warnings detected'
+                : overallStatus === 'HEALTHY'
+                  ? 'Latest run satisfies all SLAs'
+                  : 'No analyzed executions yet'
+          }
+          icon={overallStatus === 'CRITICAL' ? AlertTriangle : ShieldCheck}
+          color={overallColor}
         />
       </div>
 
       {/* Telemetry Charts Section */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
-        {/* Latency & Throughput Trend */}
+        {/* Chart 1: Average & P95 Latency Trends */}
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
               <TrendingUp size={18} color="var(--accent-primary)" />
-              Latency Response Curves (Avg vs P95)
+              Average & P95 Latency Trends
             </h3>
-            <span className="badge badge-info">Real Database Runs</span>
+            <span className="badge badge-info">Last {trends.length} Runs</span>
           </div>
           <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Mean latency vs P95 tail latency across executed performance scenarios.
+            Mean response latency and P95 tail latency (ms) across chronological test executions.
           </p>
           <div style={{ width: '100%', height: 260 }}>
-            {dynamicTelemetryTrend.length === 0 ? (
+            {trends.length === 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                No completed test telemetry recorded yet.
+                No completed test executions recorded yet.
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={dynamicTelemetryTrend}>
+                <AreaChart data={trends}>
                   <defs>
-                    <linearGradient id="cyanGlow" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
+                    <linearGradient id="dashCyan" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
                       <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0} />
                     </linearGradient>
-                    <linearGradient id="violetGlow" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
+                    <linearGradient id="dashViolet" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.35} />
                       <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
-                  <XAxis dataKey="timestamp" stroke="var(--text-muted)" fontSize={11} />
-                  <YAxis stroke="var(--text-muted)" fontSize={11} unit="ms" />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-color)',
-                      color: 'var(--text-primary)',
-                      borderRadius: 8,
-                      boxShadow: 'var(--shadow-md)',
-                    }}
-                  />
+                  <XAxis dataKey="runId" stroke="var(--text-muted)" fontSize={11} />
+                  <YAxis stroke="var(--text-muted)" fontSize={11} unit=" ms" />
+                  <Tooltip contentStyle={tooltipStyle} />
                   <Legend />
-                  <Area type="monotone" dataKey="avgLatency" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#cyanGlow)" name="Avg Latency (ms)" />
-                  <Area type="monotone" dataKey="p95Latency" stroke="#8b5cf6" strokeWidth={2} fillOpacity={1} fill="url(#violetGlow)" name="P95 Tail Latency (ms)" />
+                  <Area type="monotone" dataKey="avgResponseTime" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#dashCyan)" name="Avg Latency (ms)" />
+                  <Area type="monotone" dataKey="p95" stroke="#8b5cf6" strokeWidth={2} fillOpacity={1} fill="url(#dashViolet)" name="P95 Latency (ms)" />
                 </AreaChart>
               </ResponsiveContainer>
             )}
           </div>
         </div>
 
-        {/* Execution Breakdown by Test Outcome */}
+        {/* Chart 2: Throughput Trends */}
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
               <Zap size={18} color="#10b981" />
-              SLA Compliance Breakdown
+              Throughput Trends (req/s)
             </h3>
-            <span className="badge badge-neutral">Database Audit</span>
+            <span className="badge badge-info">Transaction Rate</span>
           </div>
           <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Passed vs Failed executions stored in database.
+            Requests per second sustained across recent completed runs.
           </p>
           <div style={{ width: '100%', height: 260 }}>
-            {totalExecutions === 0 ? (
+            {trends.length === 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                No execution audit records available.
+                No throughput telemetry recorded yet.
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={testTypeDistribution}>
+                <AreaChart data={trends}>
+                  <defs>
+                    <linearGradient id="dashGreen" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
+                  <XAxis dataKey="runId" stroke="var(--text-muted)" fontSize={11} />
+                  <YAxis stroke="var(--text-muted)" fontSize={11} unit=" rps" />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Legend />
+                  <Area type="monotone" dataKey="throughput" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#dashGreen)" name="Throughput (req/s)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        {/* Chart 3: Error-Rate Trends */}
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">
+              <XCircle size={18} color="#f43f5e" />
+              Error-Rate Trends (%)
+            </h3>
+            <span className="badge badge-neutral">Reliability</span>
+          </div>
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+            Percentage of HTTP 4xx/5xx or failed transactions per test execution.
+          </p>
+          <div style={{ width: '100%', height: 260 }}>
+            {trends.length === 0 ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                No error-rate telemetry recorded yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trends}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
+                  <XAxis dataKey="runId" stroke="var(--text-muted)" fontSize={11} />
+                  <YAxis stroke="var(--text-muted)" fontSize={11} unit="%" />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Legend />
+                  <Line type="monotone" dataKey="errorRate" stroke="#f43f5e" strokeWidth={2.5} name="Error Rate (%)" dot={{ r: 3 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        {/* Chart 4: HEALTHY, WARNING, CRITICAL Distribution */}
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">
+              <ShieldCheck size={18} color="#10b981" />
+              SLA Analysis Distribution
+            </h3>
+            <span className="badge badge-neutral">{totalAnalyzed} Analyzed</span>
+          </div>
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+            Distribution of HEALTHY, WARNING, and CRITICAL verdicts from the backend analysis engine.
+          </p>
+          <div style={{ width: '100%', height: 260 }}>
+            {totalAnalyzed === 0 ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                No diagnostic analysis records available yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={distributionData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
                   <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={11} />
-                  <YAxis stroke="var(--text-muted)" fontSize={11} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-color)',
-                      color: 'var(--text-primary)',
-                      borderRadius: 8,
-                      boxShadow: 'var(--shadow-md)',
-                    }}
-                  />
-                  <Bar dataKey="count" name="Total Runs" radius={[4, 4, 0, 0]} />
+                  <YAxis stroke="var(--text-muted)" fontSize={11} allowDecimals={false} />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Bar dataKey="count" name="Executions" radius={[6, 6, 0, 0]}>
+                    {distributionData.map((entry, idx) => (
+                      <Cell key={`dist-${idx}`} fill={entry.fill} />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -282,24 +368,24 @@ const DashboardPage = () => {
         </div>
       </div>
 
-      {/* Latest Test Executions Table */}
+      {/* Recent Test Executions Table */}
       <div className="card">
         <div className="card-header">
           <h3 className="card-title">
             <PlaySquare size={18} color="var(--accent-primary)" />
-            Recent Load Test Executions
+            Recent Test Executions
           </h3>
-          <button className="btn btn-secondary btn-sm" onClick={() => navigate('/execution')}>
-            View All History
+          <button className="btn btn-secondary btn-sm" onClick={() => navigate('/history')}>
+            View Full History
             <ArrowRight size={14} />
           </button>
         </div>
 
-        {executions.length === 0 ? (
+        {recentExecutions.length === 0 ? (
           <EmptyState
             title="No test executions logged in database"
-            description="Trigger your first JMeter performance scenario from the execution hub."
-            actionText="Launch Test"
+            description="Launch your first JMeter performance test from the execution hub."
+            actionText="Go to Test Execution"
             onAction={() => navigate('/execution')}
           />
         ) : (
@@ -308,20 +394,21 @@ const DashboardPage = () => {
               <thead>
                 <tr>
                   <th>Execution ID</th>
+                  <th>Source</th>
                   <th>Test Scenario</th>
-                  <th>Target Application</th>
-                  <th>Virtual Users</th>
-                  <th>Avg Response Time</th>
+                  <th>Application</th>
+                  <th>Avg Latency</th>
+                  <th>P95 Latency</th>
                   <th>Error Rate</th>
                   <th>Status</th>
+                  <th>Analysis</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {executions.slice(0, 5).map((exec) => {
+                {recentExecutions.map((exec) => {
                   const res = exec.result || {};
-                  const avgMs = res.avgResponseTime || exec.avgResponseTime;
-                  const errRate = res.errorRate !== undefined ? res.errorRate : exec.errorRate;
+                  const overall = res.analysis?.overallStatus;
 
                   return (
                     <tr key={exec.id}>
@@ -330,36 +417,30 @@ const DashboardPage = () => {
                           {exec.runId || `exec-${exec.id}`}
                         </code>
                       </td>
+                      <td>
+                        <span className={`badge ${exec.executionSource === 'JENKINS_CI' ? 'badge-info' : 'badge-neutral'}`}>
+                          {exec.executionSource || 'MANUAL_UI'}
+                        </span>
+                      </td>
                       <td style={{ fontWeight: 600 }}>{exec.testName}</td>
                       <td>{exec.appName}</td>
-                      <td>
-                        <span className="mono" style={{ fontWeight: 600 }}>{exec.virtualUsers}</span> VUs
-                      </td>
-                      <td>
-                        <span className="mono" style={{ fontWeight: 600 }}>
-                          {avgMs ? `${avgMs} ms` : '-'}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className="mono"
-                          style={{
-                            color: errRate > 1.0 ? 'var(--status-danger)' : 'var(--status-success)',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {errRate !== undefined ? `${errRate}%` : '-'}
-                        </span>
+                      <td className="mono">{res.avgResponseTime !== undefined ? `${res.avgResponseTime} ms` : '-'}</td>
+                      <td className="mono">{res.p95 !== undefined ? `${res.p95} ms` : '-'}</td>
+                      <td className="mono">
+                        {res.errorRate !== undefined ? `${res.errorRate}%` : '-'}
                       </td>
                       <td>
                         <StatusBadge status={exec.status} />
                       </td>
                       <td>
+                        {overall ? <StatusBadge status={overall} /> : <span style={{ color: 'var(--text-muted)' }}>-</span>}
+                      </td>
+                      <td>
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => navigate('/results')}
+                          onClick={() => navigate(`/results/${exec.id}`)}
                         >
-                          Telemetry
+                          Details
                         </button>
                       </td>
                     </tr>

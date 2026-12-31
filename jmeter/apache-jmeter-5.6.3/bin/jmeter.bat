@@ -208,6 +208,7 @@ goto end
 
 :pause
 echo errorlevel=%ERRORLEVEL%
-pause
+rem pause
+exit /b %ERRORLEVEL%
 
 :end

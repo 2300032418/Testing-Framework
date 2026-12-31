@@ -17,10 +17,13 @@ import { getHealthStatus } from '../../services/api';
 const routeBreadcrumbMap = {
   '/': ['Monitor', 'Dashboard Overview'],
   '/applications': ['Configuration', 'Target Applications'],
-  '/tests/create': ['Configuration', 'Create Performance Test'],
-  '/execution': ['Execution', 'Test Runner Hub'],
-  '/results': ['Telemetry', 'Results & Statistical Metrics'],
+  '/tests': ['Configuration', 'Test Configurations'],
+  '/tests/create': ['Configuration', 'Test Configurations'],
+  '/execution': ['Execution', 'Manual Test Runner'],
+  '/history': ['Telemetry', 'Execution History'],
+  '/results': ['Telemetry', 'Results, Analysis & Recommendations'],
   '/reports': ['Archive', 'Performance Reports & Exports'],
+  '/jenkins': ['CI/CD', 'Jenkins Pipeline Runs'],
 };
 
 const Topbar = () => {
@@ -47,7 +50,11 @@ const Topbar = () => {
     return () => clearInterval(interval);
   }, []);
 
-  const breadcrumbs = routeBreadcrumbMap[location.pathname] || ['Overview', 'Console'];
+  const breadcrumbs =
+    routeBreadcrumbMap[location.pathname] ||
+    (location.pathname.startsWith('/results')
+      ? routeBreadcrumbMap['/results']
+      : ['Overview', 'Console']);
 
   return (
     <header

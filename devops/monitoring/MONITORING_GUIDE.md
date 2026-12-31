@@ -102,8 +102,8 @@ The Grafana dashboard (`perf-testing-observability`) is auto-provisioned upon st
 
 ### Command (Run from project root):
 ```cmd
-cd "C:\Users\lalit\OneDrive\Desktop\Testing Framework"
-docker-compose -f devops/monitoring/docker-compose.monitoring.yml up -d
+cd "F:\Testing Framework"
+docker compose -f devops/monitoring/docker-compose.monitoring.yml up -d
 ```
 
 ### Access URLs:

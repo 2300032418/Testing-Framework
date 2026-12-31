@@ -51,8 +51,8 @@ A pre-configured Docker Compose file is provided in `devops/jenkins/docker-compo
 
 ### Start Jenkins Controller:
 ```cmd
-cd "C:\Users\lalit\OneDrive\Desktop\Testing Framework"
-docker-compose -f devops/jenkins/docker-compose.jenkins.yml up -d
+cd "F:\Testing Framework"
+docker compose -f devops/jenkins/docker-compose.jenkins.yml up -d
 ```
 
 ### Retrieve Initial Admin Password:

@@ -55,6 +55,7 @@ services:
       - "8000:8000"
     volumes:
       - jmeter_storage:/app/storage/executions
+      - ../jenkins/reports:/app/devops/jenkins/reports
     depends_on:
       db:
         condition: service_healthy
@@ -64,6 +65,31 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    networks:
+      - perf_network
+
+  jenkins:
+    image: jenkins/jenkins:lts-jdk17
+    container_name: perf_testing_jenkins
+    restart: unless-stopped
+    user: root
+    ports:
+      - "${JENKINS_PORT:-8085}:8080"
+      - "${JENKINS_AGENT_PORT:-50000}:50000"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      # Docker socket mounted for CI container execution; restricted to internal development / testing
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../..:/var/jenkins_home/workspace/testing-framework
+      - ../jenkins/reports:/app/devops/jenkins/reports
+    environment:
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=false
+      - PERF_TARGET_HOST=backend
+      - PERF_TARGET_PORT=8000
+      - PERF_TARGET_PATH=/api/sample-target/
+    depends_on:
+      backend:
+        condition: service_healthy
     networks:
       - perf_network
 
@@ -96,6 +122,9 @@ volumes:
     driver: local
   jmeter_storage:
     name: perf_testing_jmeter_storage
+    driver: local
+  jenkins_home:
+    name: perf_jenkins_home_data
     driver: local
 
 networks:

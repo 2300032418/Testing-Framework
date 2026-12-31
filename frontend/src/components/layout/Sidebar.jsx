@@ -7,11 +7,12 @@ import {
   PlaySquare,
   BarChart2,
   FileText,
+  History,
+  GitBranch,
   ChevronLeft,
   ChevronRight,
   LogOut,
   Activity,
-  Cpu,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -26,15 +27,17 @@ const navigationGroups = [
     category: 'Test Configuration',
     items: [
       { path: '/applications', label: 'Applications', icon: Layers },
-      { path: '/tests/create', label: 'Create Test', icon: FilePlus2 },
+      { path: '/tests/create', label: 'Test Configurations', icon: FilePlus2 },
     ],
   },
   {
     category: 'Execution & Telemetry',
     items: [
       { path: '/execution', label: 'Test Execution', icon: PlaySquare },
-      { path: '/results', label: 'Results & Metrics', icon: BarChart2 },
-      { path: '/reports', label: 'Reports & Logs', icon: FileText },
+      { path: '/history', label: 'Execution History', icon: History },
+      { path: '/results', label: 'Results & Analysis', icon: BarChart2 },
+      { path: '/reports', label: 'Reports & Exports', icon: FileText },
+      { path: '/jenkins', label: 'Jenkins CI Runs', icon: GitBranch },
     ],
   },
 ];

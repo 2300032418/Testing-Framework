@@ -1,132 +1,141 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   FileText,
   Download,
-  Eye,
   Filter,
   Calendar,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Layers,
   FileCode,
-  FileSpreadsheet,
   Globe,
-  Sliders,
-  ShieldCheck,
-  Printer,
-  TrendingUp,
+  FileSpreadsheet,
+  ExternalLink,
+  Eye,
 } from 'lucide-react';
 import Modal from '../../components/common/Modal';
 import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/common/EmptyState';
 import AlertBanner from '../../components/common/AlertBanner';
-import { getReports } from '../../services/api';
+import {
+  getReports,
+  getReportDetail,
+  getReportHtml,
+  getReportJtl,
+  extractApiError,
+} from '../../services/api';
 
 const ReportsPage = () => {
+  const navigate = useNavigate();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedReport, setSelectedReport] = useState(null);
-  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [htmlContent, setHtmlContent] = useState('');
+  const [viewerMode, setViewerMode] = useState('summary'); // 'summary' | 'json' | 'html'
+  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const [filterSource, setFilterSource] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [alert, setAlert] = useState(null);
 
+  const fetchReports = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = {};
+      if (filterSource !== 'ALL') params.source = filterSource;
+      if (filterStatus !== 'ALL') params.status = filterStatus;
+
+      const res = await getReports(params);
+      const list = Array.isArray(res.data) ? res.data : [];
+      setReports(list);
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to retrieve test execution reports.') });
+    } finally {
+      setLoading(false);
+    }
+  }, [filterSource, filterStatus]);
+
   useEffect(() => {
-    const fetchReports = async () => {
-      setLoading(true);
-      try {
-        const res = await getReports();
-        setReports(res.data || []);
-      } catch (err) {
-        setAlert({ type: 'danger', message: 'Failed to retrieve test execution reports.' });
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchReports();
-  }, []);
+  }, [fetchReports]);
 
-  const handleOpenDetail = (report) => {
+  const handleOpenJson = async (report) => {
+    setViewerMode('json');
     setSelectedReport(report);
-    setIsDetailModalOpen(true);
+    setIsModalOpen(true);
+    try {
+      const res = await getReportDetail(report.id);
+      setSelectedReport(res.data);
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to fetch JSON report details.') });
+    }
   };
 
-  const handleDownloadJSON = (report) => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `report-${report.id}-telemetry.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-
-    setAlert({ type: 'success', message: `Exported JSON telemetry report for ${report.id}` });
+  const handleOpenHtml = async (report) => {
+    setViewerMode('html');
+    setSelectedReport(report);
+    setHtmlContent('');
+    setIsModalOpen(true);
+    try {
+      const html = await getReportHtml(report.id);
+      setHtmlContent(html);
+    } catch (err) {
+      setIsModalOpen(false);
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to retrieve HTML report.') });
+    }
   };
 
-  const handleDownloadCSV = (report) => {
-    const m = report.metrics || {};
-    const thresholds = m.thresholds || {};
-    const obsList = (m.observations || []).map(o => `[${o.status}] ${o.category}: ${o.message}`).join(' | ');
-
-    const rows = [
-      ['Section', 'Parameter', 'Value'],
-      // Application Details
-      ['Application Details', 'Application Name', `"${report.appName || m.app_name || ''}"`],
-      ['Application Details', 'Target URL', `"${m.target_url || ''}"`],
-      ['Application Details', 'Description', `"${m.app_description || ''}"`],
-      // Test Configuration
-      ['Test Configuration', 'Scenario Name', `"${report.testName || m.test_name || ''}"`],
-      ['Test Configuration', 'Test Archetype', `"${m.test_type || 'Load'}"`],
-      ['Test Configuration', 'Virtual Users (Threads)', m.virtual_users || report.virtualUsers || 0],
-      ['Test Configuration', 'Configured Duration (sec)', m.duration || 0],
-      ['Test Configuration', 'Actual Execution Time (sec)', m.actual_duration || m.duration || 0],
-      ['Test Configuration', 'Ramp-up Time (sec)', m.ramp_up || 0],
-      ['Test Configuration', 'Max Latency SLA Limit (ms)', thresholds.max_latency || 0],
-      ['Test Configuration', 'Max Error Rate SLA Limit (%)', thresholds.max_error_rate || 0],
-      // Performance Metrics
-      ['Performance Metrics', 'Execution ID', `"${report.executionId || `exec-${report.id}`}"`],
-      ['Performance Metrics', 'Status', `"${report.status}"`],
-      ['Performance Metrics', 'Total Requests', m.total_requests || (m.successful_requests + m.failed_requests) || 0],
-      ['Performance Metrics', 'Successful Requests', m.successful_requests !== undefined ? m.successful_requests : 0],
-      ['Performance Metrics', 'Failed Requests', m.failed_requests !== undefined ? m.failed_requests : 0],
-      ['Performance Metrics', 'Average Latency (ms)', m.avg_latency !== undefined ? m.avg_latency : (report.avgResponseTime || 0)],
-      ['Performance Metrics', 'Minimum Latency (ms)', m.min_latency !== undefined ? m.min_latency : 0],
-      ['Performance Metrics', 'Maximum Latency (ms)', m.max_latency !== undefined ? m.max_latency : 0],
-      ['Performance Metrics', 'P50 Median Latency (ms)', m.p50 !== undefined ? m.p50 : 0],
-      ['Performance Metrics', 'P90 Latency (ms)', m.p90 !== undefined ? m.p90 : (report.p90 || 0)],
-      ['Performance Metrics', 'P95 Tail Latency (ms)', m.p95 !== undefined ? m.p95 : (report.p95 || 0)],
-      ['Performance Metrics', 'Throughput (req/s)', m.throughput !== undefined ? m.throughput : (report.throughput || 0)],
-      ['Performance Metrics', 'Error Rate (%)', m.error_rate !== undefined ? m.error_rate : (report.errorRate || 0)],
-      ['Performance Metrics', 'Percentile Calculation Method', `"${m.percentile_method || 'Linear Interpolation Type 7'}"`],
-      // SLA & Observations
-      ['SLA Threshold Evaluation', 'Latency SLA Status', `"${thresholds.latency_status || 'N/A'}"`],
-      ['SLA Threshold Evaluation', 'Error Rate SLA Status', `"${thresholds.error_rate_status || 'N/A'}"`],
-      ['Observations', 'Performance Diagnostics', `"${obsList}"`],
-      ['Timestamps', 'Execution Started At', `"${m.started_at || report.startedAt || ''}"`],
-      ['Timestamps', 'Execution Ended At', `"${m.ended_at || ''}"`],
-      ['Timestamps', 'Report Generated At', `"${report.generatedAt || ''}"`],
-    ];
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.join(',')).join('\n');
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', encodeURI(csvContent));
-    downloadAnchor.setAttribute('download', `report-${report.id}-comprehensive.csv`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-
-    setAlert({ type: 'success', message: `Exported comprehensive CSV performance report for ${report.id}` });
+  const handleDownloadJson = async (report) => {
+    try {
+      const detail = await getReportDetail(report.id);
+      const blob = new Blob([JSON.stringify(detail.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${report.executionId || `report-${report.id}`}-report.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setAlert({ type: 'success', message: `Downloaded JSON report for ${report.executionId}.` });
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to download JSON report.') });
+    }
   };
 
-  const handlePrintReport = () => {
-    window.print();
+  const handleDownloadHtml = async (report) => {
+    try {
+      const html = await getReportHtml(report.id);
+      const blob = new Blob([html], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${report.executionId || `report-${report.id}`}-report.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setAlert({ type: 'success', message: `Downloaded HTML report for ${report.executionId}.` });
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'Failed to download HTML report.') });
+    }
   };
 
-  const filteredReports = reports.filter((r) => {
-    if (filterStatus === 'ALL') return true;
-    return (r.status || '').toUpperCase() === filterStatus;
-  });
+  const handleDownloadJtl = async (report) => {
+    try {
+      const blob = await getReportJtl(report.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${report.executionId || `report-${report.id}`}-results.jtl`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setAlert({ type: 'success', message: `Downloaded raw JMeter JTL for ${report.executionId}.` });
+    } catch (err) {
+      setAlert({ type: 'danger', message: extractApiError(err, 'JMeter JTL artifact is not available for this execution.') });
+    }
+  };
 
   return (
     <div>
@@ -134,19 +143,15 @@ const ReportsPage = () => {
         <div>
           <h1 className="page-title">
             <FileText size={26} color="var(--accent-primary)" />
-            Performance Test Reports & Diagnostic Archive
+            Performance Reports & Artifacts
           </h1>
           <p className="page-subtitle">
-            Formal performance diagnostic reports containing application details, workload profiles, SLA evaluations, and telemetry.
+            View and download persisted JSON reports, rendered HTML reports, and authorized Apache JMeter JTL telemetry files.
           </p>
         </div>
       </div>
 
-      <AlertBanner
-        type={alert?.type}
-        message={alert?.message}
-        onDismiss={() => setAlert(null)}
-      />
+      <AlertBanner type={alert?.type} message={alert?.message} onDismiss={() => setAlert(null)} />
 
       {/* Filter Toolbar */}
       <div
@@ -161,118 +166,159 @@ const ReportsPage = () => {
           gap: '1rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          <Filter size={16} color="var(--text-muted)" />
-          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-            Filter by Verdict:
-          </span>
-          <select
-            className="form-select"
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            style={{ width: 180 }}
-          >
-            <option value="ALL">All Outcomes</option>
-            <option value="COMPLETED">Passed / Completed</option>
-            <option value="FAILED_SLA">Failed / SLA Breached</option>
-            <option value="RUNNING">In Progress</option>
-          </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Filter size={15} color="var(--text-muted)" />
+            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Source:</span>
+            <select
+              className="form-select"
+              value={filterSource}
+              onChange={(e) => setFilterSource(e.target.value)}
+              style={{ width: 150 }}
+            >
+              <option value="ALL">All Sources</option>
+              <option value="MANUAL_UI">MANUAL_UI</option>
+              <option value="JENKINS_CI">JENKINS_CI</option>
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Report Status:</span>
+            <select
+              className="form-select"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              style={{ width: 165 }}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="UNSTABLE">UNSTABLE</option>
+              <option value="FAILED">FAILED</option>
+            </select>
+          </div>
         </div>
+
         <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-          Found <strong>{filteredReports.length}</strong> archived performance reports
+          Found <strong>{reports.length}</strong> report{reports.length === 1 ? '' : 's'}
         </div>
       </div>
 
       {/* Reports Table */}
       {loading ? (
-        <LoadingSpinner message="Retrieving archived performance reports..." />
-      ) : filteredReports.length === 0 ? (
+        <LoadingSpinner message="Retrieving performance reports..." />
+      ) : reports.length === 0 ? (
         <EmptyState
           title="No reports found"
-          description="Execute an Apache JMeter test scenario to generate formal performance benchmark reports."
+          description="Execute a manual test or Jenkins CI benchmark to generate diagnostic reports."
+          actionText="Go to Test Execution"
+          onAction={() => navigate('/execution')}
         />
       ) : (
         <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Report ID</th>
-                <th>Scenario Name</th>
-                <th>Target Service</th>
-                <th>Execution Date</th>
-                <th>Avg Latency</th>
-                <th>P95 Latency</th>
-                <th>Throughput</th>
-                <th>Error Rate</th>
-                <th>Outcome</th>
-                <th style={{ textAlign: 'right' }}>Exports & Actions</th>
+                <th>Execution ID</th>
+                <th>Source</th>
+                <th>Scenario / Application</th>
+                <th>Generated</th>
+                <th>Analysis Status</th>
+                <th>Availability</th>
+                <th style={{ textAlign: 'right' }}>View & Download</th>
               </tr>
             </thead>
             <tbody>
-              {filteredReports.map((report) => {
-                const m = report.metrics || {};
-                const avgLatency = m.avg_latency !== undefined ? m.avg_latency : report.avgResponseTime;
-                const p95Latency = m.p95 !== undefined ? m.p95 : report.p95;
-                const throughput = m.throughput !== undefined ? m.throughput : report.throughput;
-                const errorRate = m.error_rate !== undefined ? m.error_rate : report.errorRate;
-                const execDate = m.started_at || report.startedAt || report.generatedAt;
+              {reports.map((report) => {
                 const displayId = report.executionId || `report-${report.id}`;
 
                 return (
                   <tr key={report.id}>
                     <td>
-                      <code style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--accent-primary)' }}>{displayId}</code>
+                      <code style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                        {displayId}
+                      </code>
                     </td>
-                    <td style={{ fontWeight: 600 }}>{report.testName}</td>
-                    <td>{report.appName}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        <Calendar size={13} />
-                        {execDate ? new Date(execDate).toLocaleString() : 'Recent'}
-                      </div>
-                    </td>
-                    <td>{avgLatency ? `${avgLatency} ms` : '-'}</td>
-                    <td>{p95Latency ? `${p95Latency} ms` : '-'}</td>
-                    <td>{throughput ? `${throughput} req/s` : '-'}</td>
                     <td>
-                      <span
-                        style={{
-                          color: errorRate > 1.0 ? 'var(--status-danger)' : 'var(--status-success)',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {errorRate !== undefined ? `${errorRate}%` : '-'}
+                      <span className={`badge ${report.executionSource === 'JENKINS_CI' ? 'badge-info' : 'badge-neutral'}`}>
+                        {report.executionSource || 'MANUAL_UI'}
                       </span>
                     </td>
                     <td>
-                      <StatusBadge status={report.status} />
+                      <div style={{ fontWeight: 600 }}>{report.testName}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{report.appName}</div>
+                    </td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <Calendar size={13} />
+                        {report.generatedAt ? new Date(report.generatedAt).toLocaleString() : '-'}
+                      </div>
+                    </td>
+                    <td>
+                      <StatusBadge status={report.overallStatus || report.status} />
+                    </td>
+                    <td>
+                      <div style={{ display: 'inline-flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                        <span className={`badge ${report.hasJson ? 'badge-success' : 'badge-neutral'}`}>JSON</span>
+                        <span className={`badge ${report.hasHtml ? 'badge-success' : 'badge-neutral'}`}>HTML</span>
+                        <span className={`badge ${report.hasJtl ? 'badge-success' : 'badge-neutral'}`}>
+                          {report.hasJtl ? 'JTL Ready' : 'No JTL'}
+                        </span>
+                      </div>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => handleOpenDetail(report)}
-                          title="View Full Report Summary"
-                        >
-                          <Eye size={13} />
-                          Details
-                        </button>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleDownloadCSV(report)}
-                          title="Export Comprehensive CSV"
-                        >
-                          <FileSpreadsheet size={13} color="#10b981" />
-                          CSV
-                        </button>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleDownloadJSON(report)}
-                          title="Export JSON Telemetry"
+                          onClick={() => handleOpenJson(report)}
+                          title="Inspect JSON Report"
                         >
                           <FileCode size={13} color="#3b82f6" />
                           JSON
                         </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleOpenHtml(report)}
+                          title="Preview HTML Report"
+                        >
+                          <Globe size={13} color="#06b6d4" />
+                          HTML
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleDownloadJson(report)}
+                          title="Download JSON"
+                        >
+                          <Download size={13} />
+                          .json
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleDownloadHtml(report)}
+                          title="Download HTML"
+                        >
+                          <Download size={13} />
+                          .html
+                        </button>
+                        {report.hasJtl && (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleDownloadJtl(report)}
+                            title="Download Raw JMeter JTL"
+                          >
+                            <FileSpreadsheet size={13} color="#10b981" />
+                            .jtl
+                          </button>
+                        )}
+                        {report.executionPk && (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => navigate(`/results/${report.executionPk}`)}
+                            title="Open Detailed Analysis"
+                          >
+                            <Eye size={13} />
+                            Results
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -283,263 +329,74 @@ const ReportsPage = () => {
         </div>
       )}
 
-      {/* Comprehensive Report Detail Modal */}
+      {/* JSON / HTML Preview Modal */}
       <Modal
-        isOpen={isDetailModalOpen}
-        onClose={() => setIsDetailModalOpen(false)}
-        title={`Performance Diagnostic Report: ${selectedReport?.executionId || `report-${selectedReport?.id}`}`}
-        maxWidth={760}
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={
+          viewerMode === 'html'
+            ? `HTML Performance Report: ${selectedReport?.executionId || ''}`
+            : `JSON Report Payload: ${selectedReport?.executionId || ''}`
+        }
+        maxWidth={840}
         footer={
-          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => selectedReport && handleDownloadCSV(selectedReport)}
-              >
-                <FileSpreadsheet size={13} color="#10b981" />
-                Download CSV
-              </button>
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => selectedReport && handleDownloadJSON(selectedReport)}
-              >
-                <FileCode size={13} color="#3b82f6" />
-                Download JSON
-              </button>
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={handlePrintReport}
-              >
-                <Printer size={13} />
-                Print / Save PDF
+          selectedReport && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => handleDownloadJson(selectedReport)}>
+                  <Download size={13} />
+                  Download JSON
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => handleDownloadHtml(selectedReport)}>
+                  <Download size={13} />
+                  Download HTML
+                </button>
+                {selectedReport.hasJtl && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => handleDownloadJtl(selectedReport)}>
+                    <Download size={13} />
+                    Download JTL
+                  </button>
+                )}
+              </div>
+              <button className="btn btn-primary btn-sm" onClick={() => setIsModalOpen(false)}>
+                Close
               </button>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => setIsDetailModalOpen(false)}>
-              Close
-            </button>
-          </div>
+          )
         }
       >
-        {selectedReport && (() => {
-          const m = selectedReport.metrics || {};
-          const thresholds = m.thresholds || {};
-          const obsList = m.observations || [];
-          const vus = m.virtual_users || selectedReport.virtualUsers || '-';
-          const duration = m.actual_duration || m.duration || '-';
-          const rampUp = m.ramp_up || '-';
-          const testType = m.test_type || 'Load';
-          const targetUrl = m.target_url || '-';
-          const appDesc = m.app_description || 'Target microservice';
-
-          const totalReqs = m.total_requests || ((m.successful_requests || 0) + (m.failed_requests || 0));
-          const avgLat = m.avg_latency !== undefined ? m.avg_latency : (selectedReport.avgResponseTime || 0);
-          const minLat = m.min_latency !== undefined ? m.min_latency : 0;
-          const maxLat = m.max_latency !== undefined ? m.max_latency : 0;
-          const p50Val = m.p50 !== undefined ? m.p50 : 0;
-          const p90Val = m.p90 !== undefined ? m.p90 : (selectedReport.p90 || 0);
-          const p95Val = m.p95 !== undefined ? m.p95 : (selectedReport.p95 || 0);
-          const tput = m.throughput !== undefined ? m.throughput : (selectedReport.throughput || 0);
-          const errRate = m.error_rate !== undefined ? m.error_rate : (selectedReport.errorRate || 0);
-          const succ = m.successful_requests !== undefined ? m.successful_requests : selectedReport.successfulRequests;
-          const fail = m.failed_requests !== undefined ? m.failed_requests : selectedReport.failedRequests;
-          const failureReason = m.failure_reason || selectedReport.failureReason;
-
-          return (
-            <div>
-              {/* Top Banner */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '0.85rem 1rem',
-                  backgroundColor: 'var(--bg-tertiary)',
-                  borderRadius: 8,
-                  marginBottom: '1.25rem',
-                  alignItems: 'center',
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Scenario & Application</div>
-                  <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '1rem' }}>
-                    {selectedReport.testName} &bull; {selectedReport.appName}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                    Endpoint: <code style={{ color: 'var(--accent-primary)' }}>{targetUrl}</code>
-                  </div>
-                </div>
-                <div>
-                  <StatusBadge status={selectedReport.status} />
-                </div>
-              </div>
-
-              {failureReason && (
-                <div
-                  style={{
-                    padding: '0.75rem 1rem',
-                    backgroundColor: 'var(--status-danger-bg)',
-                    border: '1px solid rgba(239, 68, 68, 0.3)',
-                    borderRadius: 6,
-                    color: 'var(--status-danger)',
-                    fontSize: '0.85rem',
-                    marginBottom: '1.25rem',
-                  }}
-                >
-                  <strong>SLA Failure Diagnostics:</strong> {failureReason}
-                </div>
-              )}
-
-              {/* 1. Application Details & Test Configuration Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div style={{ padding: '0.85rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 8 }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent-primary)', textTransform: 'uppercase', marginBottom: '0.4rem' }}>
-                    <Globe size={13} style={{ display: 'inline', marginRight: 4 }} />
-                    Application Details
-                  </div>
-                  <div style={{ fontSize: '0.82rem', marginBottom: '0.25rem' }}>
-                    <strong>Name:</strong> {selectedReport.appName}
-                  </div>
-                  <div style={{ fontSize: '0.82rem', marginBottom: '0.25rem', wordBreak: 'break-all' }}>
-                    <strong>Target URL:</strong> {targetUrl}
-                  </div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                    <strong>Description:</strong> {appDesc}
-                  </div>
-                </div>
-
-                <div style={{ padding: '0.85rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 8 }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', marginBottom: '0.4rem' }}>
-                    <Sliders size={13} style={{ display: 'inline', marginRight: 4 }} />
-                    Test Configuration Profile
-                  </div>
-                  <div style={{ fontSize: '0.82rem', marginBottom: '0.25rem' }}>
-                    <strong>Archetype:</strong> {testType} Test &bull; <strong>Virtual Users:</strong> {vus} VUs
-                  </div>
-                  <div style={{ fontSize: '0.82rem', marginBottom: '0.25rem' }}>
-                    <strong>Ramp-Up:</strong> {rampUp}s &bull; <strong>Duration:</strong> {duration}s
-                  </div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                    <strong>Execution Started:</strong> {m.started_at ? new Date(m.started_at).toLocaleTimeString() : 'N/A'}
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. Threshold Evaluation Section */}
-              <div style={{ padding: '0.85rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 8, marginBottom: '1.25rem' }}>
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#10b981', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
-                  <ShieldCheck size={13} style={{ display: 'inline', marginRight: 4 }} />
-                  SLA Threshold Evaluation
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
-                  <div style={{ fontSize: '0.82rem', padding: '0.5rem', borderRadius: 6, background: 'var(--bg-tertiary)' }}>
-                    <div>Latency Threshold: <strong>&le; {thresholds.max_latency || 300} ms</strong></div>
-                    <div style={{ marginTop: '0.2rem' }}>
-                      Measured Avg: <strong>{avgLat} ms</strong> &bull; Status:{' '}
-                      <span style={{ fontWeight: 700, color: thresholds.latency_status === 'FAIL' ? 'var(--status-danger)' : 'var(--status-success)' }}>
-                        {thresholds.latency_status || 'PASS'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div style={{ fontSize: '0.82rem', padding: '0.5rem', borderRadius: 6, background: 'var(--bg-tertiary)' }}>
-                    <div>Error Rate Threshold: <strong>&le; {thresholds.max_error_rate !== undefined ? thresholds.max_error_rate : 1.0}%</strong></div>
-                    <div style={{ marginTop: '0.2rem' }}>
-                      Measured Errors: <strong>{errRate}%</strong> &bull; Status:{' '}
-                      <span style={{ fontWeight: 700, color: thresholds.error_rate_status === 'FAIL' ? 'var(--status-danger)' : 'var(--status-success)' }}>
-                        {thresholds.error_rate_status || 'PASS'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. All 11 Performance Metrics Grid */}
-              <h4 style={{ fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.65rem', color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                Measured & Calculated Performance Metrics
-              </h4>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.65rem', marginBottom: '1.25rem' }}>
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Total Requests</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{totalReqs ? totalReqs.toLocaleString() : '-'}</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Successful (HTTP 2xx/3xx)</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--status-success)' }}>
-                    {succ ? succ.toLocaleString() : '-'}
-                  </div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Failed Requests</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: fail > 0 ? 'var(--status-danger)' : 'var(--text-muted)' }}>
-                    {fail !== undefined ? fail.toLocaleString() : '0'}
-                  </div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Average Latency</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--accent-primary)' }}>{avgLat} ms</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Min Latency / Max Latency</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{minLat} ms / {maxLat} ms</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>P50 Median Latency</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#3b82f6' }}>{p50Val} ms</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>P90 Latency</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#f59e0b' }}>{p90Val} ms</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>P95 Tail Latency</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#f43f5e' }}>{p95Val} ms</div>
-                </div>
-
-                <div style={{ padding: '0.65rem', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Throughput Rate</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--status-success)' }}>{tput} req/s</div>
-                </div>
-              </div>
-
-              {/* 4. Performance Observations */}
-              {obsList.length > 0 && (
-                <div style={{ marginBottom: '1.25rem' }}>
-                  <h4 style={{ fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                    Automated Diagnostic Observations
-                  </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                    {obsList.map((obs, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          padding: '0.6rem 0.85rem',
-                          borderRadius: 6,
-                          fontSize: '0.8rem',
-                          backgroundColor: obs.status === 'PASS' ? 'var(--status-success-bg)' : obs.status === 'WARN' ? 'var(--status-warning-bg)' : 'var(--status-danger-bg)',
-                          borderLeft: `3px solid ${obs.status === 'PASS' ? 'var(--status-success)' : obs.status === 'WARN' ? 'var(--status-warning)' : 'var(--status-danger)'}`,
-                        }}
-                      >
-                        <strong>{obs.category}:</strong> {obs.message}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
-                <span>Methodology: {m.percentile_method || 'Linear Interpolation (NIST Type 7)'}</span>
-                <span>Generated: {selectedReport.generatedAt ? new Date(selectedReport.generatedAt).toLocaleString() : 'Recent'}</span>
-              </div>
-            </div>
-          );
-        })()}
+        {viewerMode === 'html' ? (
+          htmlContent ? (
+            <iframe
+              title="HTML Performance Report"
+              srcDoc={htmlContent}
+              style={{
+                width: '100%',
+                height: '62vh',
+                border: '1px solid var(--border-color)',
+                borderRadius: 8,
+                backgroundColor: '#ffffff',
+              }}
+            />
+          ) : (
+            <LoadingSpinner message="Rendering HTML report..." />
+          )
+        ) : (
+          <pre
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-color)',
+              borderRadius: 8,
+              padding: '1rem',
+              maxHeight: '62vh',
+              overflow: 'auto',
+              fontSize: '0.78rem',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {JSON.stringify(selectedReport, null, 2)}
+          </pre>
+        )}
       </Modal>
     </div>
   );

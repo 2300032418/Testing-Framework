@@ -32,7 +32,7 @@ The platform follows a modular, decoupled multi-tier architecture:
                                                            |
                                                            v
                                               +---------------------------+
-                                              | Observability (Planned)   |
+                                              |       Observability       |
                                               |  Prometheus + Grafana     |
                                               +---------------------------+
 ```
@@ -281,4 +281,4 @@ docker compose logs -f backend
 - **Health Check:** `http://localhost:8000/api/health/`
 - **JMeter Target Endpoint:** `http://localhost:8000/api/sample-target/`
 
-See [DOCKER_GUIDE.md](file:///c:/Users/lalit/OneDrive/Desktop/Testing Framework/devops/docker/DOCKER_GUIDE.md) for full Windows operational instructions, database backup commands, and health verification.
+See [DOCKER_GUIDE.md](devops/docker/DOCKER_GUIDE.md) for full Windows operational instructions, database backup commands, and health verification.

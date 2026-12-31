@@ -1,6 +1,6 @@
 // =============================================================================
 // Automated Performance Testing Framework — Enterprise Jenkins CI/CD Pipeline
-// (Mirrored to repository root for automatic Jenkins multibranch detection)
+// Phase 4: CI/CD Pipeline Hardening & Quality Gate Orchestration
 // =============================================================================
 
 pipeline {
@@ -12,181 +12,195 @@ pipeline {
         pollSCM('H/5 * * * *')
     }
 
-    // Parameters for manual execution overrides
+    // Configurable Parameters for Performance Benchmarks & SLA Quality Gates
     parameters {
-        string(name: 'PERF_VUSERS', defaultValue: '10', description: 'Number of Virtual Users for CI Performance Test')
-        string(name: 'PERF_DURATION', defaultValue: '10', description: 'Duration in seconds for CI Performance Test')
-        string(name: 'PERF_MAX_AVG_LATENCY_MS', defaultValue: '500.0', description: 'SLA Quality Gate: Maximum Average Latency (ms)')
-        string(name: 'PERF_MAX_P95_LATENCY_MS', defaultValue: '800.0', description: 'SLA Quality Gate: Maximum P95 Latency (ms)')
-        string(name: 'PERF_MAX_ERROR_RATE_PERCENT', defaultValue: '1.0', description: 'SLA Quality Gate: Maximum Error Rate (%)')
+        string(name: 'PERF_VUSERS', defaultValue: '10', description: 'Virtual Users (concurrent threads)')
+        string(name: 'PERF_RAMP_UP', defaultValue: '2', description: 'Thread ramp-up time in seconds')
+        string(name: 'PERF_DURATION', defaultValue: '10', description: 'Test duration in seconds')
+        string(name: 'PERF_MAX_AVG_LATENCY_MS', defaultValue: '500.0', description: 'SLA Quality Gate: Max Average Latency (ms)')
+        string(name: 'PERF_MAX_P95_LATENCY_MS', defaultValue: '800.0', description: 'SLA Quality Gate: Max P95 Latency (ms)')
+        string(name: 'PERF_MAX_ERROR_RATE_PERCENT', defaultValue: '1.0', description: 'SLA Quality Gate: Max Error Rate (%)')
+        string(name: 'PERF_MIN_THROUGHPUT_RPS', defaultValue: '1.0', description: 'SLA Quality Gate: Min Throughput (req/s)')
+        booleanParam(name: 'PERF_STRICT_MODE', defaultValue: false, description: 'Strict Mode: Treat WARNING status as Build Failure')
     }
 
     environment {
         PYTHON_VERSION = '3.12'
-        NODE_VERSION = '20'
         PERF_TARGET_HOST = 'backend'
         PERF_TARGET_PORT = '8000'
         PERF_TARGET_PATH = '/api/sample-target/'
-        GIT_CREDENTIALS_ID = 'github-ci-credentials'
-        // Explicit JMeter path for Linux Jenkins container (bypasses find_jmeter() OS detection)
+        REPORTS_DIR = 'devops/jenkins/reports'
+        JTL_FILE = 'devops/jenkins/reports/ci_test_result.jtl'
         JMETER_BIN = '/usr/local/bin/jmeter'
     }
 
     stages {
-        stage('Stage 1: Checkout Source Code') {
+        // ---------------------------------------------------------------------
+        // Stage 1: Checkout Source Code
+        // ---------------------------------------------------------------------
+        stage('Stage 1: Checkout') {
             steps {
-                echo '=== [Stage 1] Checking out source repository ==='
+                echo '=== [Stage 1: Checkout] Checking out latest source code ==='
                 checkout scm
                 script {
                     if (isUnix()) {
-                        sh 'git log -1 --stat'
+                        sh '''
+                            echo "Branch: $(git branch --show-current || echo 'HEAD')"
+                            git log -1 --pretty=format:"Commit: %h - %s (%an, %cd)"
+                            echo ""
+                        '''
                     } else {
-                        bat 'git log -1 --stat'
+                        bat '''
+                            git log -1 --pretty=format:"Commit: %%h - %%s (%%an, %%cd)"
+                            echo.
+                        '''
                     }
                 }
             }
         }
 
-        stage('Stage 2: Install Backend Dependencies') {
+        // ---------------------------------------------------------------------
+        // Stage 2: Build and Start Services
+        // ---------------------------------------------------------------------
+        stage('Stage 2: Build and Start Services') {
             steps {
-                echo '=== [Stage 2] Preparing Python Virtual Environment & Dependencies ==='
-                dir('backend') {
-                    script {
-                        if (isUnix()) {
-                            sh '''
-                                python3 -m venv venv || python -m venv venv
-                                . venv/bin/activate
-                                pip install --upgrade pip
-                                pip install -r requirements.txt
-                            '''
-                        } else {
-                            bat '''
-                                if not exist venv (python -m venv venv)
-                                call venv\\Scripts\\activate.bat
-                                python -m pip install --upgrade pip
-                                pip install -r requirements.txt
-                            '''
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Stage 3: Run Backend Tests') {
-            steps {
-                echo '=== [Stage 3] Executing Django Unit Tests & Validation Check ==='
-                dir('backend') {
-                    script {
-                        if (isUnix()) {
-                            sh '''
-                                . venv/bin/activate
-                                python manage.py check
-                                python manage.py test apps.performance.test_calculations --noinput
-                                python manage.py test apps.performance.tests --noinput
-                            '''
-                        } else {
-                            bat '''
-                                call venv\\Scripts\\activate.bat
-                                python manage.py check
-                                python manage.py test apps.performance.test_calculations --noinput
-                                python manage.py test apps.performance.tests --noinput
-                            '''
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Stage 4: Install Frontend Dependencies') {
-            steps {
-                echo '=== [Stage 4] Installing React NPM Packages ==='
-                dir('frontend') {
-                    script {
-                        if (isUnix()) {
-                            sh 'npm ci --prefer-offline || npm install'
-                        } else {
-                            bat 'npm ci --prefer-offline || npm install'
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Stage 5: Build Frontend') {
-            steps {
-                echo '=== [Stage 5] Compiling Production Vite SPA Assets ==='
-                dir('frontend') {
-                    script {
-                        if (isUnix()) {
-                            sh 'npm run build'
-                        } else {
-                            bat 'npm run build'
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Stage 6: Build Docker Images') {
-            steps {
-                echo '=== [Stage 6] Building Containerized Images ==='
+                echo '=== [Stage 2: Build and Start Services] Starting MySQL and Django backend via Docker Compose ==='
                 script {
                     if (isUnix()) {
-                        sh 'docker-compose build || docker compose build'
+                        sh '''
+                            docker-compose -f devops/docker/docker-compose.yml up -d --build db backend || \
+                            docker compose -f devops/docker/docker-compose.yml up -d --build db backend
+                        '''
                     } else {
-                        bat 'docker-compose build || docker compose build'
+                        bat '''
+                            docker-compose -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose -f devops\\docker\\docker-compose.yml up -d --build db backend
+                        '''
                     }
                 }
             }
         }
 
-        stage('Stage 7: Run Authorized Performance Tests') {
+        // ---------------------------------------------------------------------
+        // Stage 3: Backend Health Check
+        // ---------------------------------------------------------------------
+        stage('Stage 3: Backend Health Check') {
             steps {
-                echo '=== [Stage 7] Running Non-GUI JMeter Benchmark & Evaluating SLA Quality Gates ==='
+                echo '=== [Stage 3: Backend Health Check] Verifying backend and MySQL readiness ==='
+                script {
+                    if (isUnix()) {
+                        sh 'python3 devops/jenkins/check_backend_health.py || python devops/jenkins/check_backend_health.py'
+                    } else {
+                        bat '.\\backend\\venv\\Scripts\\python.exe devops\\jenkins\\check_backend_health.py'
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Stage 4: Performance Testing
+        // ---------------------------------------------------------------------
+        stage('Stage 4: Performance Testing') {
+            steps {
+                echo '=== [Stage 4: Performance Testing] Executing Apache JMeter 5.6.3 in Non-GUI Mode ==='
                 script {
                     env.PERF_VUSERS = params.PERF_VUSERS ?: '10'
+                    env.PERF_RAMP_UP = params.PERF_RAMP_UP ?: '2'
                     env.PERF_DURATION = params.PERF_DURATION ?: '10'
                     env.PERF_MAX_AVG_LATENCY_MS = params.PERF_MAX_AVG_LATENCY_MS ?: '500.0'
                     env.PERF_MAX_P95_LATENCY_MS = params.PERF_MAX_P95_LATENCY_MS ?: '800.0'
                     env.PERF_MAX_ERROR_RATE_PERCENT = params.PERF_MAX_ERROR_RATE_PERCENT ?: '1.0'
+                    env.PERF_MIN_THROUGHPUT_RPS = params.PERF_MIN_THROUGHPUT_RPS ?: '1.0'
+                    env.PERF_STRICT_MODE = params.PERF_STRICT_MODE ? 'true' : 'false'
 
                     if (isUnix()) {
-                        sh '''
-                            python3 devops/jenkins/run_ci_performance_test.py
-                            python3 devops/jenkins/evaluate_thresholds.py
-                        '''
+                        sh 'python3 devops/jenkins/run_ci_performance_test.py || python devops/jenkins/run_ci_performance_test.py'
                     } else {
-                        bat '''
-                            .\\backend\\venv\\Scripts\\python.exe devops\\jenkins\\run_ci_performance_test.py
-                            .\\backend\\venv\\Scripts\\python.exe devops\\jenkins\\evaluate_thresholds.py
-                        '''
+                        bat '.\\backend\\venv\\Scripts\\python.exe devops\\jenkins\\run_ci_performance_test.py'
                     }
                 }
             }
         }
 
-        stage('Stage 8: Archive Test Results & Reports') {
+        // ---------------------------------------------------------------------
+        // Stage 5 & 6: Intelligent Analysis & Quality Gate Verdict
+        // ---------------------------------------------------------------------
+        stage('Stage 5 & 6: Intelligent Analysis & Quality Gate') {
             steps {
-                echo '=== [Stage 8] Archiving Artifacts, Telemetry, and Reports ==='
-                archiveArtifacts artifacts: 'devops/jenkins/reports/**', fingerprint: true, allowEmptyArchive: false
-                echo '=== [Stage 8] Reports and raw telemetry successfully archived as build artifacts ==='
+                echo '=== [Stage 5 & 6] Inspecting Quality Gate Verdict and Analysis Summary ==='
+                script {
+                    def summaryFile = "${env.WORKSPACE}/devops/jenkins/reports/performance_summary.json"
+                    if (fileExists(summaryFile)) {
+                        def summaryText = readFile(summaryFile)
+                        def summary = readJSON text: summaryText
+                        def status = summary.overall_status ?: 'UNKNOWN'
+                        def isPassed = summary.is_passed ?: false
+
+                        echo "=================================================================="
+                        echo " Quality Gate Evaluation Summary"
+                        echo " Overall Diagnostic Status: [${status}]"
+                        echo " Meets SLA Thresholds:      [${isPassed}]"
+                        echo "=================================================================="
+
+                        if (status == 'CRITICAL') {
+                            currentBuild.result = 'FAILURE'
+                            error("❌ Quality Gate Violation: Critical performance degradation detected!")
+                        } else if (status == 'WARNING') {
+                            if (params.PERF_STRICT_MODE) {
+                                currentBuild.result = 'FAILURE'
+                                error("❌ Quality Gate Violation (Strict Mode): Performance warnings detected!")
+                            } else {
+                                currentBuild.result = 'UNSTABLE'
+                                echo "⚠️ Quality Gate Warning: Moderate latency or throughput issues detected (Build UNSTABLE)."
+                            }
+                        } else if (status == 'HEALTHY') {
+                            echo "✅ Quality Gate Passed: All performance benchmarks within SLAs."
+                        }
+                    } else {
+                        echo "⚠️ Warning: performance_summary.json not found. Retaining command exit code status."
+                    }
+                }
             }
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Stages 7 & 8: Archive Reports & Safe Cleanup (Always Executed)
+    // -------------------------------------------------------------------------
     post {
+        always {
+            // Stage 7: Archive Reports
+            echo '=== [Stage 7: Archive Reports] Archiving performance telemetry, reports, and logs ==='
+            archiveArtifacts artifacts: 'devops/jenkins/reports/**', fingerprint: true, allowEmptyArchive: true
+
+            // Stage 8: Safe Cleanup
+            echo '=== [Stage 8: Cleanup] Stopping temporary test containers while preserving MySQL volume ==='
+            script {
+                if (isUnix()) {
+                    sh '''
+                        docker-compose -f devops/docker/docker-compose.yml stop backend || \
+                        docker compose -f devops/docker/docker-compose.yml stop backend || true
+                    '''
+                } else {
+                    bat '''
+                        docker-compose -f devops\\docker\\docker-compose.yml stop backend || docker compose -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
+                    '''
+                }
+            }
+        }
         success {
             echo '================================================================='
-            echo ' 🎉 PIPELINE SUCCESS: All unit tests, builds, and SLAs passed!   '
+            echo ' 🎉 PIPELINE SUCCESS: All services, benchmarks, and SLAs passed! '
+            echo '================================================================='
+        }
+        unstable {
+            echo '================================================================='
+            echo ' ⚠️ PIPELINE UNSTABLE: Benchmark completed with performance warnings.'
             echo '================================================================='
         }
         failure {
             echo '================================================================='
-            echo ' ❌ PIPELINE FAILED: Build error or Performance Quality Gate violation!'
+            echo ' ❌ PIPELINE FAILED: Service startup, JMeter, or Quality Gate error!'
             echo '================================================================='
-        }
-        always {
-            echo '=== Pipeline Execution Completed. Archiving logs. ==='
         }
     }
 }

@@ -1,21 +1,34 @@
-import os
-import sys
-import time
+"""
+Integration Tests for Apache JMeter Execution & Unified Execution Pipeline
+Automated Performance Testing Framework
+"""
+
 import json
+import os
+import shutil
+import tempfile
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
-import django
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
-django.setup()
-
-from django.contrib.auth import get_user_model
 from apps.applications.models import Application
-from apps.performance.models import TestConfiguration, TestExecution, PerformanceResult, Report
+from apps.core.metrics import update_database_execution_stats
+from apps.performance.models import (
+    OptimizationRecommendation,
+    PerformanceAnalysis,
+    PerformanceResult,
+    Report,
+    TestConfiguration,
+    TestExecution,
+)
 from apps.performance.services.jmeter_runner import JMeterExecutionEngine
+from apps.performance.services.unified_execution_service import UnifiedExecutionService
 
-# 1. Start a local mock sample application server
-class MockTargetHandler(BaseHTTPRequestHandler):
+
+class _MockTargetHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -26,102 +39,102 @@ class MockTargetHandler(BaseHTTPRequestHandler):
             "timestamp": time.time(),
             "data": [
                 {"id": 1, "item": "Processor Unit", "latency_ms": 12},
-                {"id": 2, "item": "Memory Cache", "latency_ms": 8}
-            ]
+                {"id": 2, "item": "Memory Cache", "latency_ms": 8},
+            ],
         }
         self.wfile.write(json.dumps(response).encode('utf-8'))
 
     def log_message(self, format, *args):
-        pass  # Suppress console logging for test cleanliness
+        pass
 
-PORT = 8089
-httpd = HTTPServer(('127.0.0.1', PORT), MockTargetHandler)
-server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-server_thread.start()
-print(f"[*] Local sample target application listening at http://127.0.0.1:{PORT}/")
 
-# 2. Get or create test user
-User = get_user_model()
-user, _ = User.objects.get_or_create(username='jmeter_tester', defaults={'email': 'jmeter@devops.internal'})
+class JMeterIntegrationTests(TestCase):
+    """Verifies real JMeter non-GUI execution through UnifiedExecutionService without import-time side effects."""
 
-# 3. Create or get target application
-target_url = f"http://127.0.0.1:{PORT}/api/v1/catalog"
-app, _ = Application.objects.get_or_create(
-    user=user,
-    name="Local Sample Target Web App",
-    defaults={
-        'target_url': target_url,
-        'description': 'Target application controlled locally for JMeter validation'
-    }
-)
-app.target_url = target_url
-app.save()
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.httpd = HTTPServer(('127.0.0.1', 0), _MockTargetHandler)
+        self.port = self.httpd.server_address[1]
+        self.server_thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.server_thread.start()
 
-# 4. Create performance test configuration
-# 5 virtual users, 5 seconds duration, 1 second ramp-up
-test_config, _ = TestConfiguration.objects.get_or_create(
-    application=app,
-    name="JMeter Real Engine Load Verification",
-    defaults={
-        'test_type': 'Load',
-        'virtual_users': 5,
-        'duration': 5,
-        'ramp_up': 1,
-        'threshold_max_latency': 500,
-        'threshold_error_rate': 2.0
-    }
-)
-test_config.virtual_users = 5
-test_config.duration = 5
-test_config.ramp_up = 1
-test_config.save()
+        self.user = User.objects.create_user(
+            username='jmeter_tester@devops.internal',
+            email='jmeter_tester@devops.internal',
+            password='Password123!',
+        )
+        self.app = Application.objects.create(
+            user=self.user,
+            name='Local Sample Target Web App',
+            target_url=f'http://127.0.0.1:{self.port}/api/v1/catalog',
+            description='Ephemeral local target application for JMeter integration testing.',
+        )
+        self.config = TestConfiguration.objects.create(
+            application=self.app,
+            name='JMeter Real Engine Load Verification',
+            target_endpoint='/api/v1/catalog',
+            test_type='Load',
+            virtual_users=3,
+            duration=3,
+            ramp_up=1,
+            threshold_avg_latency=500.0,
+            threshold_p95_latency=800.0,
+            threshold_error_rate=2.0,
+            threshold_min_throughput=1.0,
+        )
 
-print(f"[*] Test Configuration prepared: {test_config.name} (VUs: {test_config.virtual_users}, Duration: {test_config.duration}s)")
+    def tearDown(self):
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-# 5. Create TestExecution record
-execution = TestExecution.objects.create(test_configuration=test_config)
-print(f"[*] Initiating JMeter Execution ID: {execution.run_id}...")
+    def test_real_jmeter_execution_and_unified_pipeline(self):
+        """Runs headless Apache JMeter 5.6.3 against local mock server and persists via UnifiedExecutionService."""
+        execution = TestExecution.objects.create(
+            test_configuration=self.config,
+            status='PENDING',
+            execution_source='MANUAL_UI',
+        )
 
-# 6. Trigger JMeter Execution Engine
-t0 = time.time()
-res = JMeterExecutionEngine.execute_test(execution)
-elapsed = time.time() - t0
+        with override_settings(BASE_DIR=Path(self.temp_dir)):
+            res = JMeterExecutionEngine.execute_test(execution)
+            jtl_path = res['jtl_path']
 
-print(f"\n[+] JMeter Execution completed in {elapsed:.2f}s!")
-print(f"    Exit Code: {res['exit_code']}")
-print(f"    JTL File: {res['jtl_path']} (Exists: {os.path.exists(res['jtl_path'])}, Size: {os.path.getsize(res['jtl_path'])} bytes)")
+            self.assertEqual(res['exit_code'], 0)
+            self.assertIsNotNone(jtl_path)
+            self.assertTrue(os.path.exists(jtl_path))
+            self.assertGreater(os.path.getsize(jtl_path), 0)
 
-# 7. Verify real JTL file content
-with open(res['jtl_path'], 'r') as f:
-    sample_lines = [f.readline().strip() for _ in range(4)]
-print(f"    JTL Header & First Samples:\n      " + "\n      ".join(sample_lines))
+            with open(jtl_path, 'r', encoding='utf-8') as f:
+                header = f.readline().strip()
+            self.assertIn('timeStamp', header)
+            self.assertIn('elapsed', header)
 
-# 8. Verify metrics parsed from JTL
-metrics = res['metrics']
-print(f"\n[+] Real Metrics extracted from JTL:")
-print(f"    Total Requests: {metrics['total_requests']}")
-print(f"    Successful Requests: {metrics['successful_requests']}")
-print(f"    Failed Requests: {metrics['failed_requests']}")
-print(f"    Error Rate: {metrics['error_rate']}%")
-print(f"    Avg Latency: {metrics['avg_response_time']} ms")
-print(f"    P50: {metrics['p50']} ms | P90: {metrics['p90']} ms | P95: {metrics['p95']} ms")
-print(f"    Throughput: {metrics['throughput']} req/s")
+            processed = UnifiedExecutionService.process_jtl_results(
+                execution=execution,
+                jtl_path=jtl_path,
+                fallback_duration=float(self.config.duration),
+            )
+            self.assertEqual(processed['status'], 'SUCCESS')
 
-# 9. Verify database records
-execution.refresh_from_db()
-result = PerformanceResult.objects.get(execution=execution)
-report = Report.objects.get(execution=execution)
+        execution.refresh_from_db()
+        self.assertEqual(execution.status, 'COMPLETED')
 
-print(f"\n[+] Database State:")
-print(f"    Execution Status: {execution.status}")
-print(f"    Result DB ID: {result.id}, is_passed: {result.is_passed}")
-print(f"    Report DB ID: {report.id}, status: {report.status}")
+        result = PerformanceResult.objects.get(execution=execution)
+        self.assertGreater(result.total_requests, 0)
+        self.assertGreater(result.successful_requests, 0)
+        self.assertGreater(result.throughput, 0.0)
+        self.assertTrue(result.is_passed)
 
-assert execution.status in ('COMPLETED', 'FAILED'), "Status must be COMPLETED or FAILED"
-assert metrics['total_requests'] > 0, "Real JMeter requests must be recorded"
-assert metrics['avg_response_time'] > 0, "Real latency must be recorded"
-assert os.path.exists(res['jtl_path']), "Real JTL file must exist"
+        analysis = PerformanceAnalysis.objects.get(performance_result=result)
+        self.assertEqual(analysis.overall_status, 'HEALTHY')
+        self.assertGreaterEqual(OptimizationRecommendation.objects.filter(performance_analysis=analysis).count(), 1)
 
-print("\n" + "=" * 60)
-print("REAL APACHE JMETER INTEGRATION FULLY VERIFIED!")
-print("=" * 60)
+        report = Report.objects.get(execution=execution)
+        self.assertEqual(report.status, 'COMPLETED')
+
+        # Confirm Prometheus DB stats helper does not crash on real execution record
+        update_database_execution_stats()

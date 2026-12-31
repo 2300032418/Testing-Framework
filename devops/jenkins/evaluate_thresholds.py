@@ -1,90 +1,57 @@
 """
-Jenkins CI/CD Performance Threshold Evaluator
-Evaluates measured performance test metrics against quality gates / SLAs.
-Marks the build as failed (exit code 1) when configured performance criteria are violated.
+Jenkins CI/CD Performance Threshold Evaluator (Compatibility Layer)
+Automated Performance Testing Framework - Phase 4
+
+Redirects evaluation to the canonical Phase 3 management command:
+manage.py evaluate_ci_performance
 """
 import os
 import sys
-import json
+import subprocess
 from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+BACKEND_DIR = BASE_DIR / 'backend'
 REPORTS_DIR = Path(__file__).resolve().parent / 'reports'
-SUMMARY_JSON = REPORTS_DIR / 'performance_summary.json'
+RESULT_JTL = REPORTS_DIR / 'ci_test_result.jtl'
 
-# SLA Quality Gate Thresholds (configurable via Environment Variables in Jenkins)
-MAX_AVG_RESPONSE_TIME_MS = float(os.getenv('PERF_MAX_AVG_LATENCY_MS', '500.0'))
-MAX_P95_RESPONSE_TIME_MS = float(os.getenv('PERF_MAX_P95_LATENCY_MS', '800.0'))
-MAX_ERROR_RATE_PERCENT   = float(os.getenv('PERF_MAX_ERROR_RATE_PERCENT', '1.0'))
-MIN_THROUGHPUT_RPS       = float(os.getenv('PERF_MIN_THROUGHPUT_RPS', '1.0'))
-
-def evaluate_thresholds():
-    print("==================================================================")
-    print(" Jenkins CI/CD Performance SLA Threshold Gate Evaluation          ")
-    print("==================================================================")
-
-    if not SUMMARY_JSON.exists():
-        print(f"[FAIL] Metrics file not found at: {SUMMARY_JSON}")
+def main():
+    if not RESULT_JTL.exists():
+        print(f"[ERROR] JTL results file not found at: {RESULT_JTL}")
         sys.exit(1)
 
-    with open(SUMMARY_JSON, 'r', encoding='utf-8') as f:
-        metrics = json.load(f)
+    python_bin = sys.executable
+    if os.name == 'nt':
+        venv_py = BACKEND_DIR / 'venv' / 'Scripts' / 'python.exe'
+        if venv_py.exists():
+            python_bin = str(venv_py)
 
-    avg_latency = float(metrics.get('avg_response_time_ms', 0.0))
-    p95_latency = float(metrics.get('p95_response_time_ms', 0.0))
-    error_rate  = float(metrics.get('error_rate_percent', 0.0))
-    throughput  = float(metrics.get('throughput_rps', 0.0))
+    manage_py = BACKEND_DIR / 'manage.py'
 
-    # Evaluate criteria
-    violations = []
+    max_avg = os.getenv('PERF_MAX_AVG_LATENCY_MS', '500.0')
+    max_p95 = os.getenv('PERF_MAX_P95_LATENCY_MS', '800.0')
+    max_error = os.getenv('PERF_MAX_ERROR_RATE_PERCENT', '1.0')
+    min_tp = os.getenv('PERF_MIN_THROUGHPUT_RPS', '1.0')
+    vusers = os.getenv('PERF_VUSERS', '10')
+    duration = os.getenv('PERF_DURATION', '10')
+    strict = os.getenv('PERF_STRICT_MODE', 'false').lower() in ('true', '1', 'yes')
 
-    # 1. Average Response Time
-    if avg_latency > MAX_AVG_RESPONSE_TIME_MS:
-        violations.append(
-            f"Average Response Time ({avg_latency} ms) EXCEEDED SLA limit ({MAX_AVG_RESPONSE_TIME_MS} ms)"
-        )
+    cmd = [
+        python_bin, str(manage_py), 'evaluate_ci_performance',
+        '--jtl', str(RESULT_JTL),
+        '--vusers', str(vusers),
+        '--duration', str(duration),
+        '--max-avg', str(max_avg),
+        '--max-p95', str(max_p95),
+        '--max-error', str(max_error),
+        '--min-throughput', str(min_tp),
+        '--out-dir', str(REPORTS_DIR)
+    ]
+    if strict:
+        cmd.append('--strict')
 
-    # 2. P95 Response Time
-    if p95_latency > MAX_P95_RESPONSE_TIME_MS:
-        violations.append(
-            f"P95 Response Time ({p95_latency} ms) EXCEEDED SLA limit ({MAX_P95_RESPONSE_TIME_MS} ms)"
-        )
-
-    # 3. Error Rate
-    if error_rate > MAX_ERROR_RATE_PERCENT:
-        violations.append(
-            f"Error Rate ({error_rate}%) EXCEEDED SLA limit ({MAX_ERROR_RATE_PERCENT}%)"
-        )
-
-    # 4. Throughput
-    if throughput < MIN_THROUGHPUT_RPS:
-        violations.append(
-            f"Throughput ({throughput} req/s) BELOW required minimum ({MIN_THROUGHPUT_RPS} req/s)"
-        )
-
-    # Display Scorecard
-    print(f"{'METRIC':<30} | {'MEASURED':<15} | {'THRESHOLD / SLA':<20} | {'STATUS'}")
-    print("-" * 80)
-
-    avg_status = "PASS" if avg_latency <= MAX_AVG_RESPONSE_TIME_MS else "FAIL"
-    p95_status = "PASS" if p95_latency <= MAX_P95_RESPONSE_TIME_MS else "FAIL"
-    err_status = "PASS" if error_rate <= MAX_ERROR_RATE_PERCENT else "FAIL"
-    tps_status = "PASS" if throughput >= MIN_THROUGHPUT_RPS else "FAIL"
-
-    print(f"{'Average Latency':<30} | {avg_latency:<12} ms | {'<=' + str(MAX_AVG_RESPONSE_TIME_MS) + ' ms':<20} | [{avg_status}]")
-    print(f"{'P95 Latency':<30} | {p95_latency:<12} ms | {'<=' + str(MAX_P95_RESPONSE_TIME_MS) + ' ms':<20} | [{p95_status}]")
-    print(f"{'Error Rate':<30} | {error_rate:<12} %  | {'<=' + str(MAX_ERROR_RATE_PERCENT) + ' %':<20} | [{err_status}]")
-    print(f"{'Throughput':<30} | {throughput:<12} rps | {'>=' + str(MIN_THROUGHPUT_RPS) + ' rps':<20} | [{tps_status}]")
-    print("-" * 80)
-
-    if violations:
-        print("\n❌ BUILD FAILED: Performance quality gate violated!")
-        for v in violations:
-            print(f"  - {v}")
-        print("\nExiting with return code 1 to abort Jenkins pipeline.")
-        sys.exit(1)
-    else:
-        print("\n✅ BUILD PASSED: All performance benchmarks satisfied configured SLAs.")
-        sys.exit(0)
+    proc = subprocess.run(cmd)
+    sys.exit(proc.returncode)
 
 if __name__ == '__main__':
-    evaluate_thresholds()
+    main()
