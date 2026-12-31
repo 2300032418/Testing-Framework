@@ -69,6 +69,9 @@ pipeline {
                 script {
                     if (isUnix()) {
                         sh '''
+                            if [ ! -f .env ] && [ -f /var/jenkins_home/workspace/testing-framework/.env ]; then
+                                cp /var/jenkins_home/workspace/testing-framework/.env .env
+                            fi
                             docker-compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend || \
                             docker compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend
                         '''
