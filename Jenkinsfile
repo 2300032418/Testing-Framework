@@ -69,15 +69,41 @@ pipeline {
                 script {
                     if (isUnix()) {
                         sh '''
-                            if [ ! -f .env ] && [ -f /var/jenkins_home/workspace/testing-framework/.env ]; then
-                                cp /var/jenkins_home/workspace/testing-framework/.env .env
+                            ENV_FILE_PATH=""
+                            if [ -f .env ]; then
+                                ENV_FILE_PATH=".env"
+                            elif [ -n "${PERF_ENV_FILE:-}" ] && [ -f "${PERF_ENV_FILE}" ]; then
+                                ENV_FILE_PATH="${PERF_ENV_FILE}"
+                            elif [ -z "${DB_PASSWORD:-}" ]; then
+                                echo "ERROR: Workspace .env file not found and DB_PASSWORD is not configured (set PERF_ENV_FILE or DB_PASSWORD)."
+                                exit 1
                             fi
-                            docker-compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend || \
-                            docker compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend
+                            if [ -n "${ENV_FILE_PATH}" ]; then
+                                docker-compose --env-file "${ENV_FILE_PATH}" -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend || \
+                                docker compose --env-file "${ENV_FILE_PATH}" -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend
+                            else
+                                docker-compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend || \
+                                docker compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend
+                            fi
                         '''
                     } else {
                         bat '''
-                            docker-compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend
+                            @echo off
+                            set "ENV_FILE_PATH="
+                            if exist ".env" (
+                                set "ENV_FILE_PATH=.env"
+                            ) else if defined PERF_ENV_FILE (
+                                if exist "%PERF_ENV_FILE%" set "ENV_FILE_PATH=%PERF_ENV_FILE%"
+                            )
+                            if defined ENV_FILE_PATH (
+                                docker-compose --env-file "%ENV_FILE_PATH%" -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose --env-file "%ENV_FILE_PATH%" -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend
+                            ) else (
+                                if not defined DB_PASSWORD (
+                                    echo ERROR: Workspace .env file not found and DB_PASSWORD is not configured.
+                                    exit /b 1
+                                )
+                                docker-compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend
+                            )
                         '''
                     }
                 }
@@ -181,12 +207,34 @@ pipeline {
             script {
                 if (isUnix()) {
                     sh '''
-                        docker-compose -p testingframework -f devops/docker/docker-compose.yml stop backend || \
-                        docker compose -p testingframework -f devops/docker/docker-compose.yml stop backend || true
+                        ENV_FILE_PATH=""
+                        if [ -f .env ]; then
+                            ENV_FILE_PATH=".env"
+                        elif [ -n "${PERF_ENV_FILE:-}" ] && [ -f "${PERF_ENV_FILE}" ]; then
+                            ENV_FILE_PATH="${PERF_ENV_FILE}"
+                        fi
+                        if [ -n "${ENV_FILE_PATH}" ]; then
+                            docker-compose --env-file "${ENV_FILE_PATH}" -p testingframework -f devops/docker/docker-compose.yml stop backend || \
+                            docker compose --env-file "${ENV_FILE_PATH}" -p testingframework -f devops/docker/docker-compose.yml stop backend || true
+                        else
+                            docker-compose -p testingframework -f devops/docker/docker-compose.yml stop backend || \
+                            docker compose -p testingframework -f devops/docker/docker-compose.yml stop backend || true
+                        fi
                     '''
                 } else {
                     bat '''
-                        docker-compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
+                        @echo off
+                        set "ENV_FILE_PATH="
+                        if exist ".env" (
+                            set "ENV_FILE_PATH=.env"
+                        ) else if defined PERF_ENV_FILE (
+                            if exist "%PERF_ENV_FILE%" set "ENV_FILE_PATH=%PERF_ENV_FILE%"
+                        )
+                        if defined ENV_FILE_PATH (
+                            docker-compose --env-file "%ENV_FILE_PATH%" -p testingframework -f devops\\docker\\docker-compose.yml stop backend || docker compose --env-file "%ENV_FILE_PATH%" -p testingframework -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
+                        ) else (
+                            docker-compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
+                        )
                     '''
                 }
             }
