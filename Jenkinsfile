@@ -68,12 +68,12 @@ pipeline {
                 script {
                     if (isUnix()) {
                         sh '''
-                            docker-compose -f devops/docker/docker-compose.yml up -d --build db backend || \
-                            docker compose -f devops/docker/docker-compose.yml up -d --build db backend
+                            docker-compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend || \
+                            docker compose -p testingframework -f devops/docker/docker-compose.yml up -d --build db backend
                         '''
                     } else {
                         bat '''
-                            docker-compose -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose -f devops\\docker\\docker-compose.yml up -d --build db backend
+                            docker-compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml up -d --build db backend
                         '''
                     }
                 }
@@ -177,12 +177,12 @@ pipeline {
             script {
                 if (isUnix()) {
                     sh '''
-                        docker-compose -f devops/docker/docker-compose.yml stop backend || \
-                        docker compose -f devops/docker/docker-compose.yml stop backend || true
+                        docker-compose -p testingframework -f devops/docker/docker-compose.yml stop backend || \
+                        docker compose -p testingframework -f devops/docker/docker-compose.yml stop backend || true
                     '''
                 } else {
                     bat '''
-                        docker-compose -f devops\\docker\\docker-compose.yml stop backend || docker compose -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
+                        docker-compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || docker compose -p testingframework -f devops\\docker\\docker-compose.yml stop backend || echo Cleanup completed
                     '''
                 }
             }
