@@ -26,6 +26,7 @@ pipeline {
 
     environment {
         PYTHON_VERSION = '3.12'
+        DJANGO_SECRET_KEY = 'ci-ephemeral-test-secret-key-for-jenkins-pipeline'
         PERF_TARGET_HOST = 'backend'
         PERF_TARGET_PORT = '8000'
         PERF_TARGET_PATH = '/api/sample-target/'
